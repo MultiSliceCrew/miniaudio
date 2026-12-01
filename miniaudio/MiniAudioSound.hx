@@ -22,6 +22,8 @@ class MiniAudioSound
 	public var voices(get, never):Int;
 	public var maxVoices(default, set):Int = 8;
 	public var onComplete:Void->Void;
+	public var frequency(default, set):Float = 0;
+	public var amplitude(default, set):Float = 0;
 
 	var completeArmed:Bool = false;
 
@@ -74,6 +76,73 @@ class MiniAudioSound
 		if (lime.utils.Assets.exists(key)) return decoded(lime.utils.Assets.getBytes(key), group);
 		#end
 		return null;
+	}
+
+	public static function tone(frequency:Float = 440, wave:MiniAudioWave = SINE, amplitude:Float = 0.5, ?group:MiniAudioGroup):MiniAudioSound
+	{
+		#if cpp
+		if (!MiniAudio.init()) return null;
+		var sound:MiniAudioSound = wrap(MiniAudioNative.soundCreateTone(wave, frequency, amplitude, group != null ? group.id : -1), group);
+		if (sound != null)
+		{
+			@:bypassAccessor sound.frequency = frequency;
+			@:bypassAccessor sound.amplitude = amplitude;
+		}
+		return sound;
+		#else
+		return null;
+		#end
+	}
+
+	public static function noise(type:MiniAudioNoise = WHITE, amplitude:Float = 0.3, ?group:MiniAudioGroup):MiniAudioSound
+	{
+		#if cpp
+		if (!MiniAudio.init()) return null;
+		var sound:MiniAudioSound = wrap(MiniAudioNative.soundCreateNoise(type, amplitude, group != null ? group.id : -1), group);
+		if (sound != null) @:bypassAccessor sound.amplitude = amplitude;
+		return sound;
+		#else
+		return null;
+		#end
+	}
+
+	public function playAt(engineTime:Float):MiniAudioSound
+	{
+		#if cpp
+		if (valid && MiniAudioNative.soundPlayAt(id, engineTime)) armComplete();
+		#end
+		return this;
+	}
+
+	public function stopAt(engineTime:Float, fadeMilliseconds:Float = 0):MiniAudioSound
+	{
+		#if cpp
+		if (valid) MiniAudioNative.soundStopAt(id, engineTime, fadeMilliseconds);
+		#end
+		return this;
+	}
+
+	public function beep(milliseconds:Float, delay:Float = 0):MiniAudioSound
+	{
+		var start:Float = MiniAudio.time + (delay > 0 ? delay : 0);
+		playAt(start);
+		return stopAt(start + milliseconds, milliseconds > 20 ? 5 : 0);
+	}
+
+	function set_frequency(value:Float):Float
+	{
+		#if cpp
+		if (valid && value > 0) MiniAudioNative.soundSetToneFrequency(id, value);
+		#end
+		return frequency = value;
+	}
+
+	function set_amplitude(value:Float):Float
+	{
+		#if cpp
+		if (valid) MiniAudioNative.soundSetToneAmplitude(id, value);
+		#end
+		return amplitude = value;
 	}
 
 	public function playOneShot(volume:Float = 1, pitch:Float = 1, pan:Float = 0, ?group:MiniAudioGroup):Bool

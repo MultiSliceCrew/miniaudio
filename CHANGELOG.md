@@ -1,6 +1,18 @@
 Changelog
 =========
 
+1.2.0
+-----
+
+- Added output device switching while playing (`MiniAudio.selectDevice`, `selectDeviceByName`, `useDefaultDevice`, `selectedDevice`).
+- Added `MiniAudio.onDeviceChange`, called when the output device changes or the system reroutes audio.
+- Added `MiniAudio.spectrum` and `MiniAudio.waveform` for visualizers, read from the master output.
+- Added recording of the master output to a WAV file (`startRecording`, `stopRecording`, `recording`, `recordingTime`, `recordingDropped`).
+- Added tone and noise generators (`MiniAudioSound.tone`, `noise`, `frequency`, `amplitude`, `beep`).
+- Added `playAt` and `stopAt` on the engine clock for sample accurate scheduling.
+- The engine tries every backend in order until one opens a playback device, so device switching keeps working when the first backend has no device.
+- Moved to MultiSliceCrew.
+
 1.1.0
 -----
 

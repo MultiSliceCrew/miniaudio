@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -108,7 +109,75 @@ int main()
 	expect(std::strlen(hxminiaudio::deviceNameAt(0)) > 0, "device name");
 
 	hxminiaudio::soundRelease(hit);
+
+	int changes = hxminiaudio::deviceChangeCount();
+	expect(hxminiaudio::deviceSelect(0), "select device 0");
+	expect(hxminiaudio::deviceSelected() == 0, "device 0 selected");
+	expect(hxminiaudio::deviceSelect(-1), "select default device");
+	expect(hxminiaudio::deviceSelected() == -1, "default device selected");
+	expect(hxminiaudio::deviceChangeCount() == changes + 2, "device changes counted");
+	expect(!hxminiaudio::deviceSelect(999), "invalid device rejected");
+
+	const char* recordPath = "native_test_record.wav";
+	expect(hxminiaudio::recordStart(recordPath), "recording starts");
+	expect(hxminiaudio::recordActive(), "recording active");
+
+	int tone = hxminiaudio::soundCreateTone(0, 1000.0, 0.5f, -1);
+	expect(tone >= 0, "tone created");
+	double startAt = hxminiaudio::engineTime() + 50.0;
+	expect(hxminiaudio::soundPlayAt(tone, startAt), "tone scheduled");
+	hxminiaudio::soundStopAt(tone, startAt + 300.0, 20.0);
+	wait(20);
+	expect(!hxminiaudio::soundIsPlaying(tone) || hxminiaudio::enginePeak() < 0.01f, "tone waits for its start time");
+	wait(200);
+	hxminiaudio::engineUpdate();
+
+	std::vector<float> wave(512);
+	expect(hxminiaudio::engineWaveform(wave.data(), 512) == 512, "waveform read");
+	float wavePeak = 0.0f;
+	for (float value : wave) wavePeak = std::fabs(value) > wavePeak ? std::fabs(value) : wavePeak;
+	expect(wavePeak > 0.1f, "waveform has the tone");
+
+	std::vector<float> bands(32);
+	expect(hxminiaudio::engineSpectrum(bands.data(), 32, 20.0f, 20000.0f) == 32, "spectrum read");
+	int loudest = 0;
+	for (int i = 1; i < 32; i++)
+		if (bands[i] > bands[loudest]) loudest = i;
+	double low = 20.0 * std::exp(std::log(1000.0) * loudest / 32);
+	double high = 20.0 * std::exp(std::log(1000.0) * (loudest + 1) / 32);
+	expect(low <= 1100.0 && high >= 900.0, "spectrum peak near 1 kHz");
+
+	hxminiaudio::soundSetToneFrequency(tone, 220.0);
+	hxminiaudio::soundSetToneAmplitude(tone, 0.2f);
+	wait(200);
+	hxminiaudio::engineUpdate();
+	expect(!hxminiaudio::soundIsPlaying(tone), "tone stopped at its stop time");
+
+	int noise = hxminiaudio::soundCreateNoise(1, 0.3f, -1);
+	expect(noise >= 0, "noise created");
+	expect(hxminiaudio::soundPlay(noise), "noise plays");
+	wait(100);
+	hxminiaudio::soundStop(noise);
+
+	double recorded = hxminiaudio::recordStop();
+	expect(!hxminiaudio::recordActive(), "recording stopped");
+	expect(recorded > 300.0, "recorded audio length");
+	FILE* file = std::fopen(recordPath, "rb");
+	expect(file != NULL, "recording written");
+	if (file != NULL)
+	{
+		std::fseek(file, 0, SEEK_END);
+		long size = std::ftell(file);
+		std::fclose(file);
+		long expected = (long)(recorded / 1000.0 * rate) * 4;
+		expect(size > 44 && std::labs(size - 44 - expected) < 64, "wav size matches recorded time");
+		std::remove(recordPath);
+	}
+
+	hxminiaudio::soundRelease(tone);
+	hxminiaudio::soundRelease(noise);
 	hxminiaudio::engineShutdown();
+	expect(!hxminiaudio::recordActive(), "shutdown keeps recording stopped");
 
 	if (failures == 0) std::printf("ok\n");
 	return failures == 0 ? 0 : 1;

@@ -1,11 +1,11 @@
 {
 	"name": "miniaudio",
-	"url": "https://github.com/BrenninhoTools/miniaudio",
+	"url": "https://github.com/MultiSliceCrew/miniaudio",
 	"license": "MIT",
 	"tags": ["audio", "miniaudio", "cpp", "sound", "mobile", "native"],
-	"description": "Haxe/C++ bindings for miniaudio with sound groups, fades, delayed playback, loop points, metering and focus handling.",
-	"version": "1.1.0",
-	"releasenote": "Decoded sounds, one shots with voice limits, group and master effects, fades and completion callbacks.",
+	"description": "Haxe/C++ bindings for miniaudio with sound groups, fades, delayed playback, loop points, metering, spectrum analysis, recording, generators and focus handling.",
+	"version": "1.2.0",
+	"releasenote": "Output device switching, spectrum and waveform of the master output, recording to WAV, tone and noise generators and scheduled play and stop.",
 	"classPath": "",
 	"contributors": ["Brenninho"],
 	"dependencies": {}

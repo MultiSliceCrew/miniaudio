@@ -15,6 +15,11 @@ class MiniAudio
 	public static var latency(get, never):Float;
 	public static var peak(get, never):Float;
 	public static var soundCount(get, never):Int;
+	public static var selectedDevice(get, never):Int;
+	public static var recording(get, never):Bool;
+	public static var recordingTime(get, never):Float;
+	public static var recordingDropped(get, never):Float;
+	public static var onDeviceChange:Void->Void;
 	public static var autoSuspend:Bool = true;
 	public static var autoUpdate:Bool = true;
 	public static var masterEffects(default, null):MiniAudioEffects = new MiniAudioEffects(-1);
@@ -23,6 +28,10 @@ class MiniAudio
 	static var trackedGroups:Array<MiniAudioGroup> = [];
 
 	static var hooked:Bool = false;
+	static var lastDeviceChanges:Int = 0;
+	#if cpp
+	static var floatBuffer:Array<cpp.Float32> = [];
+	#end
 	static var focusSuspended:Bool = false;
 
 	public static function init(sampleRate:Int = 0, periodMilliseconds:Int = 0, lowLatency:Bool = true):Bool
@@ -66,7 +75,16 @@ class MiniAudio
 	public static function update():Void
 	{
 		#if cpp
-		if (MiniAudioNative.engineReady()) MiniAudioNative.engineUpdate();
+		if (MiniAudioNative.engineReady())
+		{
+			MiniAudioNative.engineUpdate();
+			var changes:Int = MiniAudioNative.deviceChangeCount();
+			if (changes != lastDeviceChanges)
+			{
+				lastDeviceChanges = changes;
+				if (onDeviceChange != null) onDeviceChange();
+			}
+		}
 		#end
 		if (trackedGroups.length > 0)
 		{
@@ -108,6 +126,90 @@ class MiniAudio
 		#end
 		return list;
 	}
+
+	public static function selectDevice(index:Int):Bool
+	{
+		#if cpp
+		return ready && MiniAudioNative.deviceSelect(index);
+		#else
+		return false;
+		#end
+	}
+
+	public static function selectDeviceByName(name:String):Bool
+	{
+		var list = devices();
+		for (i in 0...list.length)
+			if (list[i].name == name) return selectDevice(i);
+		return false;
+	}
+
+	public static inline function useDefaultDevice():Bool
+	{
+		return selectDevice(-1);
+	}
+
+	public static function spectrum(bands:Int = 32, minFrequency:Float = 20, maxFrequency:Float = 20000, ?into:Array<Float>):Array<Float>
+	{
+		var result:Array<Float> = into != null ? into : [];
+		if (bands < 1) bands = 1;
+		#if cpp
+		fillBuffer(bands);
+		MiniAudioNative.engineSpectrum(cpp.Pointer.ofArray(floatBuffer).raw, bands, minFrequency, maxFrequency);
+		for (i in 0...bands)
+			result[i] = floatBuffer[i];
+		#else
+		for (i in 0...bands)
+			result[i] = 0;
+		#end
+		if (result.length > bands) result.resize(bands);
+		return result;
+	}
+
+	public static function waveform(samples:Int = 512, ?into:Array<Float>):Array<Float>
+	{
+		var result:Array<Float> = into != null ? into : [];
+		if (samples < 1) samples = 1;
+		if (samples > 4096) samples = 4096;
+		#if cpp
+		fillBuffer(samples);
+		MiniAudioNative.engineWaveform(cpp.Pointer.ofArray(floatBuffer).raw, samples);
+		for (i in 0...samples)
+			result[i] = floatBuffer[i];
+		#else
+		for (i in 0...samples)
+			result[i] = 0;
+		#end
+		if (result.length > samples) result.resize(samples);
+		return result;
+	}
+
+	public static function startRecording(path:String):Bool
+	{
+		#if cpp
+		if (path == null || !ready) return false;
+		return MiniAudioNative.recordStart(untyped __cpp__('{0}.utf8_str()', path));
+		#else
+		return false;
+		#end
+	}
+
+	public static function stopRecording():Float
+	{
+		#if cpp
+		return MiniAudioNative.recordStop();
+		#else
+		return 0;
+		#end
+	}
+
+	#if cpp
+	static function fillBuffer(size:Int):Void
+	{
+		while (floatBuffer.length < size)
+			floatBuffer.push(0);
+	}
+	#end
 
 	public static function sampleRate():Int
 	{
@@ -310,6 +412,42 @@ class MiniAudio
 	{
 		#if cpp
 		return MiniAudioNative.soundCount();
+		#else
+		return 0;
+		#end
+	}
+
+	static function get_selectedDevice():Int
+	{
+		#if cpp
+		return MiniAudioNative.deviceSelected();
+		#else
+		return -1;
+		#end
+	}
+
+	static function get_recording():Bool
+	{
+		#if cpp
+		return MiniAudioNative.recordActive();
+		#else
+		return false;
+		#end
+	}
+
+	static function get_recordingTime():Float
+	{
+		#if cpp
+		return MiniAudioNative.recordTime();
+		#else
+		return 0;
+		#end
+	}
+
+	static function get_recordingDropped():Float
+	{
+		#if cpp
+		return MiniAudioNative.recordDropped();
 		#else
 		return 0;
 		#end

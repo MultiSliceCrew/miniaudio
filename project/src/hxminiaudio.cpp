@@ -1,13 +1,13 @@
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_API static
 #define ma_atomic_global_lock hxminiaudio_ma_atomic_global_lock
-#define MA_NO_GENERATION
 #if defined(__APPLE__)
 #define MA_NO_RUNTIME_LINKING
 #endif
 #include "miniaudio.h"
 #include "hxminiaudio.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -21,12 +21,53 @@ namespace
 	const int INDEX_MASK = (1 << INDEX_BITS) - 1;
 	const int GENERATION_MASK = 0x7FFF;
 
+	const ma_uint32 SCOPE_SIZE = 4096;
+	const int SPECTRUM_SIZE = 2048;
+
+	struct Tap
+	{
+		float scope[SCOPE_SIZE];
+		std::atomic<ma_uint32> scopeWrite;
+		float* ring;
+		size_t ringCapacity;
+		std::atomic<size_t> ringHead;
+		std::atomic<size_t> ringTail;
+		std::atomic<bool> recording;
+		std::atomic<ma_uint64> dropped;
+	};
+
 	struct MeterNode
 	{
 		ma_node_base base;
 		std::atomic<float> peak;
 		std::atomic<float> rms;
+		Tap* tap;
 	};
+
+	void tapWrite(Tap* tap, const float* frames, ma_uint32 count, ma_uint32 channels)
+	{
+		ma_uint32 write = tap->scopeWrite.load(std::memory_order_relaxed);
+		for (ma_uint32 frame = 0; frame < count; frame++)
+		{
+			float sum = 0.0f;
+			for (ma_uint32 c = 0; c < channels; c++) sum += frames[frame * channels + c];
+			tap->scope[write] = sum / channels;
+			write = (write + 1) & (SCOPE_SIZE - 1);
+		}
+		tap->scopeWrite.store(write, std::memory_order_release);
+
+		if (!tap->recording.load(std::memory_order_acquire) || tap->ring == NULL) return;
+		size_t samples = (size_t)count * channels;
+		size_t head = tap->ringHead.load(std::memory_order_relaxed);
+		size_t tail = tap->ringTail.load(std::memory_order_acquire);
+		if (tap->ringCapacity - (head - tail) < samples)
+		{
+			tap->dropped.fetch_add(count, std::memory_order_relaxed);
+			return;
+		}
+		for (size_t i = 0; i < samples; i++) tap->ring[(head + i) % tap->ringCapacity] = frames[i];
+		tap->ringHead.store(head + samples, std::memory_order_release);
+	}
 
 	void meterProcess(ma_node* node, const float** framesIn, ma_uint32* frameCountIn, float** framesOut, ma_uint32* frameCountOut)
 	{
@@ -50,6 +91,7 @@ namespace
 		float decayed = previous * 0.85f;
 		self->peak.store(peak > decayed ? peak : decayed, std::memory_order_relaxed);
 		self->rms.store(samples > 0 ? (float)std::sqrt(sum / samples) : 0.0f, std::memory_order_relaxed);
+		if (self->tap != NULL) tapWrite(self->tap, output, count, channels);
 		*frameCountIn = count;
 		*frameCountOut = count;
 	}
@@ -135,6 +177,8 @@ namespace
 		ma_sound sound;
 		ma_decoder decoder;
 		ma_audio_buffer_ref bufferRef;
+		ma_waveform waveform;
+		ma_noise noise;
 		MeterNode meter;
 		unsigned char* memory;
 		size_t memorySize;
@@ -143,6 +187,8 @@ namespace
 		ma_uint32 pcmChannels;
 		bool hasDecoder;
 		bool hasBufferRef;
+		bool hasWaveform;
+		bool hasNoise;
 		bool hasMeter;
 		bool autoRelease;
 		int parent;
@@ -158,6 +204,15 @@ namespace
 	ma_device device;
 	ma_engine engine;
 	MeterNode masterMeter;
+	Tap masterTap;
+	ma_encoder encoder;
+	bool encoderActive = false;
+	ma_uint64 recordedFrames = 0;
+	std::vector<short> recordScratch;
+	int selectedDevice = -1;
+	int devicePeriod = 0;
+	bool deviceLowLatency = true;
+	std::atomic<int> deviceChanges(0);
 	EffectNode masterEffects;
 	bool masterEffectsActive = false;
 	bool contextActive = false;
@@ -323,6 +378,7 @@ namespace
 		config.pOutputChannels = &channels;
 		meter->peak.store(0.0f);
 		meter->rms.store(0.0f);
+		meter->tap = NULL;
 		if (ma_node_init(ma_engine_get_node_graph(&engine), &config, NULL, meter) != MA_SUCCESS) return false;
 		ma_node_attach_output_bus(meter, 0, output, 0);
 		return true;
@@ -343,6 +399,8 @@ namespace
 		if (sound->hasMeter) ma_node_uninit(&sound->meter, NULL);
 		if (sound->hasDecoder) ma_decoder_uninit(&sound->decoder);
 		if (sound->hasBufferRef) ma_audio_buffer_ref_uninit(&sound->bufferRef);
+		if (sound->hasWaveform) ma_waveform_uninit(&sound->waveform);
+		if (sound->hasNoise) ma_noise_uninit(&sound->noise, NULL);
 		if (sound->memory != NULL) free(sound->memory);
 		if (sound->pcm != NULL && sound->parent < 0) ma_free(sound->pcm, NULL);
 		delete sound;
@@ -358,6 +416,8 @@ namespace
 		sound->pcmChannels = 0;
 		sound->hasDecoder = false;
 		sound->hasBufferRef = false;
+		sound->hasWaveform = false;
+		sound->hasNoise = false;
 		sound->autoRelease = false;
 		sound->parent = -1;
 		sound->maxVoices = 8;
@@ -380,6 +440,7 @@ namespace
 		if (notification == NULL) return;
 		if (notification->type == ma_device_notification_type_interruption_ended || notification->type == ma_device_notification_type_rerouted)
 			restartRequested.store(true);
+		if (notification->type == ma_device_notification_type_rerouted) deviceChanges.fetch_add(1);
 	}
 
 	float sampleAt(const unsigned char* data, int bitsPerSample, int index)
@@ -416,16 +477,15 @@ namespace
 		return rate;
 	}
 
-	bool startEngine(int sampleRate, int periodMilliseconds, bool lowLatency)
+	ma_device_config playbackConfig(ma_uint32 sampleRate, ma_uint32 channels, const ma_device_id* id)
 	{
-		if (ma_context_init(NULL, 0, NULL, &context) == MA_SUCCESS) contextActive = true;
-
 		ma_device_config deviceConfig = ma_device_config_init(ma_device_type_playback);
 		deviceConfig.playback.format = ma_format_f32;
-		deviceConfig.playback.channels = 2;
-		deviceConfig.sampleRate = sampleRate > 0 ? (ma_uint32)sampleRate : 0;
-		deviceConfig.periodSizeInMilliseconds = periodMilliseconds > 0 ? (ma_uint32)periodMilliseconds : 0;
-		deviceConfig.performanceProfile = lowLatency ? ma_performance_profile_low_latency : ma_performance_profile_conservative;
+		deviceConfig.playback.channels = channels;
+		deviceConfig.playback.pDeviceID = id;
+		deviceConfig.sampleRate = sampleRate;
+		deviceConfig.periodSizeInMilliseconds = devicePeriod > 0 ? (ma_uint32)devicePeriod : 0;
+		deviceConfig.performanceProfile = deviceLowLatency ? ma_performance_profile_low_latency : ma_performance_profile_conservative;
 		deviceConfig.dataCallback = dataCallback;
 		deviceConfig.notificationCallback = notificationCallback;
 		deviceConfig.noPreSilencedOutputBuffer = MA_TRUE;
@@ -434,10 +494,110 @@ namespace
 		deviceConfig.aaudio.usage = ma_aaudio_usage_game;
 		deviceConfig.aaudio.contentType = ma_aaudio_content_type_music;
 		deviceConfig.opensl.streamType = ma_opensl_stream_type_media;
+		return deviceConfig;
+	}
 
-		if (ma_device_init(contextActive ? &context : NULL, &deviceConfig, &device) == MA_SUCCESS)
+	void initTap()
+	{
+		masterTap.scopeWrite.store(0);
+		for (ma_uint32 i = 0; i < SCOPE_SIZE; i++) masterTap.scope[i] = 0.0f;
+		masterTap.ringCapacity = (size_t)ma_engine_get_sample_rate(&engine) * ma_engine_get_channels(&engine) * 2;
+		masterTap.ring = (float*)calloc(masterTap.ringCapacity, sizeof(float));
+		masterTap.ringHead.store(0);
+		masterTap.ringTail.store(0);
+		masterTap.recording.store(false);
+		masterTap.dropped.store(0);
+	}
+
+	void drainRecording()
+	{
+		if (!encoderActive || masterTap.ring == NULL) return;
+		ma_uint32 channels = ma_engine_get_channels(&engine);
+		size_t head = masterTap.ringHead.load(std::memory_order_acquire);
+		size_t tail = masterTap.ringTail.load(std::memory_order_relaxed);
+		size_t samples = head - tail;
+		samples -= samples % channels;
+		if (samples == 0) return;
+		if (recordScratch.size() < samples) recordScratch.resize(samples);
+		for (size_t i = 0; i < samples; i++)
 		{
-			deviceActive = true;
+			float value = masterTap.ring[(tail + i) % masterTap.ringCapacity];
+			if (value > 1.0f) value = 1.0f;
+			if (value < -1.0f) value = -1.0f;
+			recordScratch[i] = (short)(value * 32767.0f);
+		}
+		ma_uint64 written = 0;
+		ma_encoder_write_pcm_frames(&encoder, recordScratch.data(), samples / channels, &written);
+		recordedFrames += written;
+		masterTap.ringTail.store(tail + samples, std::memory_order_release);
+	}
+
+	void fft(std::vector<float>& re, std::vector<float>& im)
+	{
+		size_t n = re.size();
+		for (size_t i = 1, j = 0; i < n; i++)
+		{
+			size_t bit = n >> 1;
+			for (; j & bit; bit >>= 1) j ^= bit;
+			j ^= bit;
+			if (i < j)
+			{
+				std::swap(re[i], re[j]);
+				std::swap(im[i], im[j]);
+			}
+		}
+		for (size_t length = 2; length <= n; length <<= 1)
+		{
+			double angle = -2.0 * MA_PI_D / length;
+			float wr = (float)std::cos(angle);
+			float wi = (float)std::sin(angle);
+			for (size_t i = 0; i < n; i += length)
+			{
+				float cr = 1.0f;
+				float ci = 0.0f;
+				for (size_t k = 0; k < length / 2; k++)
+				{
+					size_t a = i + k;
+					size_t b = a + length / 2;
+					float tr = re[b] * cr - im[b] * ci;
+					float ti = re[b] * ci + im[b] * cr;
+					re[b] = re[a] - tr;
+					im[b] = im[a] - ti;
+					re[a] += tr;
+					im[a] += ti;
+					float next = cr * wr - ci * wi;
+					ci = cr * wi + ci * wr;
+					cr = next;
+				}
+			}
+		}
+	}
+
+	bool startEngine(int sampleRate, int periodMilliseconds, bool lowLatency)
+	{
+		devicePeriod = periodMilliseconds;
+		deviceLowLatency = lowLatency;
+		selectedDevice = -1;
+		ma_device_config deviceConfig = playbackConfig(sampleRate > 0 ? (ma_uint32)sampleRate : 0, 2, NULL);
+
+		ma_backend backends[ma_backend_null + 1];
+		size_t backendCount = 0;
+		if (ma_get_enabled_backends(backends, ma_backend_null + 1, &backendCount) != MA_SUCCESS) backendCount = 0;
+		for (size_t i = 0; i < backendCount && !deviceActive; i++)
+		{
+			if (ma_context_init(&backends[i], 1, NULL, &context) != MA_SUCCESS) continue;
+			contextActive = true;
+			if (ma_device_init(&context, &deviceConfig, &device) == MA_SUCCESS)
+			{
+				deviceActive = true;
+				break;
+			}
+			ma_context_uninit(&context);
+			contextActive = false;
+		}
+
+		if (deviceActive)
+		{
 			ma_engine_config config = ma_engine_config_init();
 			config.pDevice = &device;
 			if (ma_engine_init(&config, &engine) == MA_SUCCESS)
@@ -471,7 +631,9 @@ namespace
 			return false;
 		}
 
+		initTap();
 		masterMeterActive = initMeter(&masterMeter, ma_engine_get_endpoint(&engine));
+		if (masterMeterActive) masterMeter.tap = &masterTap;
 		masterEffectsActive = initEffects(&masterEffects, masterMeterActive ? (ma_node*)&masterMeter : ma_engine_get_endpoint(&engine));
 		suspended = false;
 		restartRequested.store(false);
@@ -523,6 +685,7 @@ namespace hxminiaudio
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		if (!engineActive) return;
+		recordStop();
 		if (deviceActive) ma_device_stop(&device);
 		for (size_t i = 0; i < sounds.size(); i++)
 		{
@@ -548,6 +711,9 @@ namespace hxminiaudio
 		if (contextActive) ma_context_uninit(&context);
 		contextActive = false;
 		suspended = false;
+		if (masterTap.ring != NULL) free(masterTap.ring);
+		masterTap.ring = NULL;
+		selectedDevice = -1;
 	}
 
 	bool engineReady()
@@ -589,6 +755,7 @@ namespace hxminiaudio
 			sounds[i] = NULL;
 			destroySound(sound);
 		}
+		drainRecording();
 		if (!restartRequested.exchange(false) || suspended) return;
 		ma_device* current = ma_engine_get_device(&engine);
 		if (current != NULL && ma_device_get_state(current) != ma_device_state_started) ma_device_start(current);
@@ -1377,5 +1544,261 @@ namespace hxminiaudio
 			}
 		}
 		return peak > 1.0f ? 1.0f : peak;
+	}
+
+	int deviceSelected()
+	{
+		return selectedDevice;
+	}
+
+	int deviceChangeCount()
+	{
+		return deviceChanges.load();
+	}
+
+	bool deviceSelect(int index)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!engineActive || !deviceActive || !contextActive) return false;
+		ma_device_info* infos = NULL;
+		ma_uint32 count = 0;
+		if (ma_context_get_devices(&context, &infos, &count, NULL, NULL) != MA_SUCCESS) return false;
+		if (index >= (int)count) return false;
+		ma_device_id id;
+		memset(&id, 0, sizeof(id));
+		if (index >= 0) id = infos[index].id;
+		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		ma_uint32 channels = ma_engine_get_channels(&engine);
+
+		ma_device_stop(&device);
+		ma_device_uninit(&device);
+
+		ma_device_config config = playbackConfig(rate, channels, index >= 0 ? &id : NULL);
+		bool ok = ma_device_init(&context, &config, &device) == MA_SUCCESS;
+		if (!ok && index >= 0)
+		{
+			config = playbackConfig(rate, channels, NULL);
+			if (ma_device_init(&context, &config, &device) != MA_SUCCESS)
+			{
+				deviceActive = false;
+				return false;
+			}
+			index = -1;
+		}
+		else if (!ok)
+		{
+			deviceActive = false;
+			return false;
+		}
+
+		selectedDevice = index;
+		if (!suspended) ma_device_start(&device);
+		deviceChanges.fetch_add(1);
+		return ok;
+	}
+
+	int engineSpectrum(float* out, int bands, float minFrequency, float maxFrequency)
+	{
+		if (out == NULL || bands <= 0) return 0;
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		for (int i = 0; i < bands; i++) out[i] = 0.0f;
+		if (!engineActive || !masterMeterActive) return 0;
+
+		static std::vector<float> re(SPECTRUM_SIZE);
+		static std::vector<float> im(SPECTRUM_SIZE);
+		ma_uint32 write = masterTap.scopeWrite.load(std::memory_order_acquire);
+		for (int i = 0; i < SPECTRUM_SIZE; i++)
+		{
+			float window = 0.5f - 0.5f * (float)std::cos(2.0 * MA_PI_D * i / (SPECTRUM_SIZE - 1));
+			re[i] = masterTap.scope[(write + SCOPE_SIZE - SPECTRUM_SIZE + i) & (SCOPE_SIZE - 1)] * window;
+			im[i] = 0.0f;
+		}
+		fft(re, im);
+
+		float rate = (float)ma_engine_get_sample_rate(&engine);
+		float nyquist = rate * 0.5f;
+		if (minFrequency < 1.0f) minFrequency = 20.0f;
+		if (maxFrequency <= minFrequency || maxFrequency > nyquist) maxFrequency = nyquist < 20000.0f ? nyquist : 20000.0f;
+		float binWidth = rate / SPECTRUM_SIZE;
+		double ratio = std::log((double)maxFrequency / minFrequency);
+
+		for (int band = 0; band < bands; band++)
+		{
+			double low = minFrequency * std::exp(ratio * band / bands);
+			double high = minFrequency * std::exp(ratio * (band + 1) / bands);
+			int first = (int)(low / binWidth);
+			int last = (int)(high / binWidth);
+			if (first < 1) first = 1;
+			if (last < first) last = first;
+			if (last > SPECTRUM_SIZE / 2 - 1) last = SPECTRUM_SIZE / 2 - 1;
+			float strongest = 0.0f;
+			for (int bin = first; bin <= last; bin++)
+			{
+				float magnitude = std::sqrt(re[bin] * re[bin] + im[bin] * im[bin]) * 4.0f / SPECTRUM_SIZE;
+				if (magnitude > strongest) strongest = magnitude;
+			}
+			float decibels = strongest > 0.000001f ? 20.0f * std::log10(strongest) : -120.0f;
+			float value = (decibels + 60.0f) / 60.0f;
+			out[band] = value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+		}
+		return bands;
+	}
+
+	int engineWaveform(float* out, int count)
+	{
+		if (out == NULL || count <= 0) return 0;
+		if (count > (int)SCOPE_SIZE) count = (int)SCOPE_SIZE;
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!engineActive || !masterMeterActive)
+		{
+			for (int i = 0; i < count; i++) out[i] = 0.0f;
+			return 0;
+		}
+		ma_uint32 write = masterTap.scopeWrite.load(std::memory_order_acquire);
+		for (int i = 0; i < count; i++) out[i] = masterTap.scope[(write + SCOPE_SIZE - count + i) & (SCOPE_SIZE - 1)];
+		return count;
+	}
+
+	bool recordStart(const char* path)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (path == NULL || !engineActive || !masterMeterActive || masterTap.ring == NULL) return false;
+		recordStop();
+		ma_encoder_config config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_s16, ma_engine_get_channels(&engine), ma_engine_get_sample_rate(&engine));
+		if (ma_encoder_init_file(path, &config, &encoder) != MA_SUCCESS) return false;
+		encoderActive = true;
+		recordedFrames = 0;
+		masterTap.dropped.store(0);
+		masterTap.ringTail.store(masterTap.ringHead.load(std::memory_order_acquire), std::memory_order_release);
+		masterTap.recording.store(true, std::memory_order_release);
+		return true;
+	}
+
+	double recordStop()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!encoderActive) return 0;
+		masterTap.recording.store(false, std::memory_order_release);
+		drainRecording();
+		ma_encoder_uninit(&encoder);
+		encoderActive = false;
+		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		return rate > 0 ? (double)recordedFrames * 1000.0 / rate : 0;
+	}
+
+	bool recordActive()
+	{
+		return encoderActive;
+	}
+
+	double recordTime()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!encoderActive) return 0;
+		drainRecording();
+		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		return rate > 0 ? (double)recordedFrames * 1000.0 / rate : 0;
+	}
+
+	double recordDropped()
+	{
+		ma_uint32 rate = engineActive ? ma_engine_get_sample_rate(&engine) : 0;
+		return rate > 0 ? (double)masterTap.dropped.load() * 1000.0 / rate : 0;
+	}
+
+	int soundCreateTone(int type, double frequency, float amplitude, int group)
+	{
+		if (!engineInit()) return -1;
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		ma_waveform_type waveType = ma_waveform_type_sine;
+		if (type == 1) waveType = ma_waveform_type_square;
+		else if (type == 2) waveType = ma_waveform_type_triangle;
+		else if (type == 3) waveType = ma_waveform_type_sawtooth;
+		Sound* sound = newSound();
+		ma_waveform_config config = ma_waveform_config_init(ma_format_f32, ma_engine_get_channels(&engine), ma_engine_get_sample_rate(&engine), waveType, amplitude, frequency > 0 ? frequency : 440.0);
+		if (ma_waveform_init(&config, &sound->waveform) != MA_SUCCESS)
+		{
+			delete sound;
+			return -1;
+		}
+		sound->hasWaveform = true;
+		ma_uint32 flags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT;
+		if (ma_sound_init_from_data_source(&engine, &sound->waveform, flags, NULL, &sound->sound) != MA_SUCCESS)
+		{
+			ma_waveform_uninit(&sound->waveform);
+			delete sound;
+			return -1;
+		}
+		attachSound(sound, group);
+		int handle = storeSound(sound);
+		if (handle < 0) destroySound(sound);
+		return handle;
+	}
+
+	int soundCreateNoise(int type, float amplitude, int group)
+	{
+		if (!engineInit()) return -1;
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		ma_noise_type noiseType = ma_noise_type_white;
+		if (type == 1) noiseType = ma_noise_type_pink;
+		else if (type == 2) noiseType = ma_noise_type_brownian;
+		Sound* sound = newSound();
+		ma_noise_config config = ma_noise_config_init(ma_format_f32, ma_engine_get_channels(&engine), noiseType, 0, amplitude);
+		if (ma_noise_init(&config, NULL, &sound->noise) != MA_SUCCESS)
+		{
+			delete sound;
+			return -1;
+		}
+		sound->hasNoise = true;
+		ma_uint32 flags = MA_SOUND_FLAG_NO_SPATIALIZATION | MA_SOUND_FLAG_NO_DEFAULT_ATTACHMENT;
+		if (ma_sound_init_from_data_source(&engine, &sound->noise, flags, NULL, &sound->sound) != MA_SUCCESS)
+		{
+			ma_noise_uninit(&sound->noise, NULL);
+			delete sound;
+			return -1;
+		}
+		attachSound(sound, group);
+		int handle = storeSound(sound);
+		if (handle < 0) destroySound(sound);
+		return handle;
+	}
+
+	void soundSetToneFrequency(int id, double frequency)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound != NULL && sound->hasWaveform && frequency > 0) ma_waveform_set_frequency(&sound->waveform, frequency);
+	}
+
+	void soundSetToneAmplitude(int id, float amplitude)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL) return;
+		if (sound->hasWaveform) ma_waveform_set_amplitude(&sound->waveform, amplitude);
+		if (sound->hasNoise) ma_noise_set_amplitude(&sound->noise, amplitude);
+	}
+
+	bool soundPlayAt(int id, double engineMilliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL) return false;
+		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		ma_uint64 frame = (ma_uint64)(engineMilliseconds > 0 ? engineMilliseconds * rate / 1000.0 : 0);
+		ma_sound_reset_stop_time_and_fade(&sound->sound);
+		ma_sound_set_start_time_in_pcm_frames(&sound->sound, frame);
+		return ma_sound_start(&sound->sound) == MA_SUCCESS;
+	}
+
+	void soundStopAt(int id, double engineMilliseconds, double fadeMilliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL) return;
+		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		ma_uint64 frame = (ma_uint64)(engineMilliseconds > 0 ? engineMilliseconds * rate / 1000.0 : 0);
+		ma_uint64 fade = (ma_uint64)(fadeMilliseconds > 0 ? fadeMilliseconds * rate / 1000.0 : 0);
+		ma_sound_set_stop_time_with_fade_in_pcm_frames(&sound->sound, frame, fade);
 	}
 }

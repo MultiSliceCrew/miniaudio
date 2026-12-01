@@ -78,5 +78,25 @@ namespace hxminiaudio
 	const char* deviceNameAt(int index);
 	bool deviceIsDefault(int index);
 
+	int deviceSelected();
+	int deviceChangeCount();
+	bool deviceSelect(int index);
+
+	int engineSpectrum(float* out, int bands, float minFrequency, float maxFrequency);
+	int engineWaveform(float* out, int count);
+
+	bool recordStart(const char* path);
+	double recordStop();
+	bool recordActive();
+	double recordTime();
+	double recordDropped();
+
+	int soundCreateTone(int type, double frequency, float amplitude, int group);
+	int soundCreateNoise(int type, float amplitude, int group);
+	void soundSetToneFrequency(int id, double frequency);
+	void soundSetToneAmplitude(int id, float amplitude);
+	bool soundPlayAt(int id, double engineMilliseconds);
+	void soundStopAt(int id, double engineMilliseconds, double fadeMilliseconds);
+
 	float bufferPeak(const unsigned char* data, int byteLength, int bitsPerSample, int channels, int startFrame, int frameCount, int channel);
 }

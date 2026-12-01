@@ -31,6 +31,10 @@ jobs:
       - name: Build Sample
         run: cd sample && haxe build.hxml
 
+      - name: Check Sample
+        if: matrix.os == 'ubuntu-latest'
+        run: cd sample && ./bin/Main --check
+
   Native:
     runs-on: ubuntu-latest
     steps:

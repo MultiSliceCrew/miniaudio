@@ -72,6 +72,22 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::deviceCount') static function deviceCount():Int;
 	@:native('::hxminiaudio::deviceNameAt') static function deviceNameAt(index:Int):cpp.ConstCharStar;
 	@:native('::hxminiaudio::deviceIsDefault') static function deviceIsDefault(index:Int):Bool;
+	@:native('::hxminiaudio::deviceSelected') static function deviceSelected():Int;
+	@:native('::hxminiaudio::deviceChangeCount') static function deviceChangeCount():Int;
+	@:native('::hxminiaudio::deviceSelect') static function deviceSelect(index:Int):Bool;
+	@:native('::hxminiaudio::engineSpectrum') static function engineSpectrum(out:cpp.RawPointer<cpp.Float32>, bands:Int, minFrequency:cpp.Float32, maxFrequency:cpp.Float32):Int;
+	@:native('::hxminiaudio::engineWaveform') static function engineWaveform(out:cpp.RawPointer<cpp.Float32>, count:Int):Int;
+	@:native('::hxminiaudio::recordStart') static function recordStart(path:cpp.ConstCharStar):Bool;
+	@:native('::hxminiaudio::recordStop') static function recordStop():Float;
+	@:native('::hxminiaudio::recordActive') static function recordActive():Bool;
+	@:native('::hxminiaudio::recordTime') static function recordTime():Float;
+	@:native('::hxminiaudio::recordDropped') static function recordDropped():Float;
+	@:native('::hxminiaudio::soundCreateTone') static function soundCreateTone(type:Int, frequency:Float, amplitude:cpp.Float32, group:Int):Int;
+	@:native('::hxminiaudio::soundCreateNoise') static function soundCreateNoise(type:Int, amplitude:cpp.Float32, group:Int):Int;
+	@:native('::hxminiaudio::soundSetToneFrequency') static function soundSetToneFrequency(id:Int, frequency:Float):Void;
+	@:native('::hxminiaudio::soundSetToneAmplitude') static function soundSetToneAmplitude(id:Int, amplitude:cpp.Float32):Void;
+	@:native('::hxminiaudio::soundPlayAt') static function soundPlayAt(id:Int, engineMilliseconds:Float):Bool;
+	@:native('::hxminiaudio::soundStopAt') static function soundStopAt(id:Int, engineMilliseconds:Float, fadeMilliseconds:Float):Void;
 	@:native('::hxminiaudio::bufferPeak') static function bufferPeak(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, startFrame:Int, frameCount:Int, channel:Int):cpp.Float32;
 }
 #end
