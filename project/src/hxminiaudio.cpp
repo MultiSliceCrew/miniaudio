@@ -98,6 +98,110 @@ namespace
 
 	ma_node_vtable meterVTable = {meterProcess, NULL, 1, 1, 0};
 
+	const ma_uint32 REVERB_COMBS = 4;
+	const ma_uint32 REVERB_ALLPASSES = 2;
+	const ma_uint32 REVERB_CHANNELS = 2;
+	const ma_uint32 COMB_TUNING[REVERB_COMBS] = {1116, 1188, 1277, 1356};
+	const ma_uint32 ALLPASS_TUNING[REVERB_ALLPASSES] = {556, 441};
+	const ma_uint32 STEREO_SPREAD = 23;
+
+	struct Reverb
+	{
+		float* memory;
+		float* comb[REVERB_CHANNELS][REVERB_COMBS];
+		ma_uint32 combLength[REVERB_CHANNELS][REVERB_COMBS];
+		ma_uint32 combCursor[REVERB_CHANNELS][REVERB_COMBS];
+		float combStore[REVERB_CHANNELS][REVERB_COMBS];
+		float* allpass[REVERB_CHANNELS][REVERB_ALLPASSES];
+		ma_uint32 allpassLength[REVERB_CHANNELS][REVERB_ALLPASSES];
+		ma_uint32 allpassCursor[REVERB_CHANNELS][REVERB_ALLPASSES];
+		float feedback;
+		float damping;
+		float wet;
+	};
+
+	Reverb* createReverb(ma_uint32 sampleRate)
+	{
+		double scale = sampleRate > 0 ? sampleRate / 44100.0 : 1.0;
+		size_t total = 0;
+		ma_uint32 lengths[REVERB_CHANNELS][REVERB_COMBS + REVERB_ALLPASSES];
+		for (ma_uint32 c = 0; c < REVERB_CHANNELS; c++)
+		{
+			for (ma_uint32 i = 0; i < REVERB_COMBS; i++)
+			{
+				lengths[c][i] = (ma_uint32)((COMB_TUNING[i] + c * STEREO_SPREAD) * scale);
+				if (lengths[c][i] < 1) lengths[c][i] = 1;
+				total += lengths[c][i];
+			}
+			for (ma_uint32 i = 0; i < REVERB_ALLPASSES; i++)
+			{
+				lengths[c][REVERB_COMBS + i] = (ma_uint32)((ALLPASS_TUNING[i] + c * STEREO_SPREAD) * scale);
+				if (lengths[c][REVERB_COMBS + i] < 1) lengths[c][REVERB_COMBS + i] = 1;
+				total += lengths[c][REVERB_COMBS + i];
+			}
+		}
+		Reverb* reverb = (Reverb*)calloc(1, sizeof(Reverb));
+		if (reverb == NULL) return NULL;
+		reverb->memory = (float*)calloc(total, sizeof(float));
+		if (reverb->memory == NULL)
+		{
+			free(reverb);
+			return NULL;
+		}
+		float* cursor = reverb->memory;
+		for (ma_uint32 c = 0; c < REVERB_CHANNELS; c++)
+		{
+			for (ma_uint32 i = 0; i < REVERB_COMBS; i++)
+			{
+				reverb->comb[c][i] = cursor;
+				reverb->combLength[c][i] = lengths[c][i];
+				cursor += lengths[c][i];
+			}
+			for (ma_uint32 i = 0; i < REVERB_ALLPASSES; i++)
+			{
+				reverb->allpass[c][i] = cursor;
+				reverb->allpassLength[c][i] = lengths[c][REVERB_COMBS + i];
+				cursor += lengths[c][REVERB_COMBS + i];
+			}
+		}
+		return reverb;
+	}
+
+	void destroyReverb(Reverb* reverb)
+	{
+		if (reverb == NULL) return;
+		free(reverb->memory);
+		free(reverb);
+	}
+
+	float reverbSample(Reverb* reverb, ma_uint32 channel, float input)
+	{
+		float scaled = input * 0.015f;
+		float output = 0.0f;
+		for (ma_uint32 i = 0; i < REVERB_COMBS; i++)
+		{
+			float* line = reverb->comb[channel][i];
+			ma_uint32 cursor = reverb->combCursor[channel][i];
+			float value = line[cursor];
+			reverb->combStore[channel][i] = value * (1.0f - reverb->damping) + reverb->combStore[channel][i] * reverb->damping;
+			line[cursor] = scaled + reverb->combStore[channel][i] * reverb->feedback;
+			if (++cursor >= reverb->combLength[channel][i]) cursor = 0;
+			reverb->combCursor[channel][i] = cursor;
+			output += value;
+		}
+		for (ma_uint32 i = 0; i < REVERB_ALLPASSES; i++)
+		{
+			float* line = reverb->allpass[channel][i];
+			ma_uint32 cursor = reverb->allpassCursor[channel][i];
+			float buffered = line[cursor];
+			line[cursor] = output + buffered * 0.5f;
+			output = buffered - output;
+			if (++cursor >= reverb->allpassLength[channel][i]) cursor = 0;
+			reverb->allpassCursor[channel][i] = cursor;
+		}
+		return output * 3.0f;
+	}
+
 	struct EffectNode
 	{
 		ma_node_base base;
@@ -116,6 +220,17 @@ namespace
 		float echoFeedback;
 		float echoWet;
 		float gain;
+		ma_loshelf2 eqLow;
+		ma_peak2 eqMid;
+		ma_hishelf2 eqHigh;
+		bool eqReady;
+		bool eqOn;
+		Reverb* reverb;
+		float drive;
+		float crushStep;
+		ma_uint32 crushRate;
+		ma_uint32 crushCounter;
+		float crushHold[8];
 		bool active;
 	};
 
@@ -134,6 +249,55 @@ namespace
 
 		if (self->hpfOn && self->hpfReady) ma_hpf_process_pcm_frames(&self->hpf, output, output, count);
 		if (self->lpfOn && self->lpfReady) ma_lpf_process_pcm_frames(&self->lpf, output, output, count);
+
+		if (self->eqOn && self->eqReady)
+		{
+			ma_loshelf2_process_pcm_frames(&self->eqLow, output, output, count);
+			ma_peak2_process_pcm_frames(&self->eqMid, output, output, count);
+			ma_hishelf2_process_pcm_frames(&self->eqHigh, output, output, count);
+		}
+
+		if (self->drive > 0.0f)
+		{
+			float amount = 1.0f + self->drive * 9.0f;
+			float normal = 1.0f / tanhf(amount);
+			for (ma_uint32 i = 0; i < samples; i++)
+				output[i] = tanhf(output[i] * amount) * normal;
+		}
+
+		if (self->crushStep > 0.0f || self->crushRate > 1)
+		{
+			ma_uint32 heldChannels = channels < 8 ? channels : 8;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * channels;
+				if (self->crushCounter == 0)
+				{
+					for (ma_uint32 c = 0; c < heldChannels; c++)
+					{
+						float value = sample[c];
+						if (self->crushStep > 0.0f) value = roundf(value * self->crushStep) / self->crushStep;
+						self->crushHold[c] = value;
+					}
+				}
+				for (ma_uint32 c = 0; c < heldChannels; c++)
+					sample[c] = self->crushHold[c];
+				self->crushCounter++;
+				if (self->crushCounter >= (self->crushRate > 1 ? self->crushRate : 1)) self->crushCounter = 0;
+			}
+		}
+
+		if (self->reverb != NULL && self->reverb->wet > 0.0f)
+		{
+			Reverb* reverb = self->reverb;
+			ma_uint32 reverbChannels = channels < REVERB_CHANNELS ? channels : REVERB_CHANNELS;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * channels;
+				for (ma_uint32 c = 0; c < reverbChannels; c++)
+					sample[c] += reverbSample(reverb, c, sample[c]) * reverb->wet;
+			}
+		}
 
 		if (self->echo != NULL && self->echoFrames > 0)
 		{
@@ -332,6 +496,14 @@ namespace
 		effects->echoFeedback = 0.0f;
 		effects->echoWet = 0.0f;
 		effects->gain = 1.0f;
+		effects->eqReady = false;
+		effects->eqOn = false;
+		effects->reverb = NULL;
+		effects->drive = 0.0f;
+		effects->crushStep = 0.0f;
+		effects->crushRate = 1;
+		effects->crushCounter = 0;
+		memset(effects->crushHold, 0, sizeof(effects->crushHold));
 		effects->active = false;
 		if (ma_node_init(ma_engine_get_node_graph(&engine), &config, NULL, effects) != MA_SUCCESS) return false;
 		ma_node_attach_output_bus(effects, 0, output, 0);
@@ -357,6 +529,16 @@ namespace
 		if (effects->hpfReady) ma_hpf_uninit(&effects->hpf, NULL);
 		if (effects->echo != NULL) free(effects->echo);
 		effects->echo = NULL;
+		if (effects->eqReady)
+		{
+			ma_loshelf2_uninit(&effects->eqLow, NULL);
+			ma_peak2_uninit(&effects->eqMid, NULL);
+			ma_hishelf2_uninit(&effects->eqHigh, NULL);
+		}
+		effects->eqReady = false;
+		effects->eqOn = false;
+		destroyReverb(effects->reverb);
+		effects->reverb = NULL;
 		effects->lpfReady = false;
 		effects->hpfReady = false;
 		effects->active = false;
@@ -686,6 +868,7 @@ namespace hxminiaudio
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		if (!engineActive) return;
 		recordStop();
+		captureStop();
 		if (deviceActive) ma_device_stop(&device);
 		for (size_t i = 0; i < sounds.size(); i++)
 		{
@@ -1283,6 +1466,192 @@ namespace hxminiaudio
 		effectSetHighPass(groupId, 0, 0);
 		effectSetEcho(groupId, 0, 0, 0);
 		effectSetGain(groupId, 1.0f);
+		effectSetEqualizer(groupId, 0, 0, 0, 0, 0, 0);
+		effectSetReverb(groupId, 0, 0, 0);
+		effectSetDrive(groupId, 0);
+		effectSetBitcrush(groupId, 0, 1);
+	}
+
+	bool effectSetEqualizer(int groupId, float lowDb, float midDb, float highDb, double lowHz, double midHz, double highHz)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		bool on = lowDb != 0.0f || midDb != 0.0f || highDb != 0.0f;
+		double nyquist = effects->sampleRate * 0.5 - 1.0;
+		double low = lowHz > 0 ? lowHz : 200.0;
+		double mid = midHz > 0 ? midHz : 1000.0;
+		double high = highHz > 0 ? highHz : 5000.0;
+		if (low > nyquist) low = nyquist;
+		if (mid > nyquist) mid = nyquist;
+		if (high > nyquist) high = nyquist;
+		ma_loshelf2_config lowConfig = ma_loshelf2_config_init(ma_format_f32, effects->channels, effects->sampleRate, lowDb, 1.0, low);
+		ma_peak2_config midConfig = ma_peak2_config_init(ma_format_f32, effects->channels, effects->sampleRate, midDb, 0.707, mid);
+		ma_hishelf2_config highConfig = ma_hishelf2_config_init(ma_format_f32, effects->channels, effects->sampleRate, highDb, 1.0, high);
+		bool ok = true;
+		lockEffects(effects);
+		if (!on)
+		{
+			effects->eqOn = false;
+		}
+		else if (effects->eqReady)
+		{
+			ok = ma_loshelf2_reinit(&lowConfig, &effects->eqLow) == MA_SUCCESS
+				&& ma_peak2_reinit(&midConfig, &effects->eqMid) == MA_SUCCESS
+				&& ma_hishelf2_reinit(&highConfig, &effects->eqHigh) == MA_SUCCESS;
+			effects->eqOn = ok;
+		}
+		else
+		{
+			bool lowOk = ma_loshelf2_init(&lowConfig, NULL, &effects->eqLow) == MA_SUCCESS;
+			bool midOk = lowOk && ma_peak2_init(&midConfig, NULL, &effects->eqMid) == MA_SUCCESS;
+			bool highOk = midOk && ma_hishelf2_init(&highConfig, NULL, &effects->eqHigh) == MA_SUCCESS;
+			if (!highOk)
+			{
+				if (midOk) ma_peak2_uninit(&effects->eqMid, NULL);
+				if (lowOk) ma_loshelf2_uninit(&effects->eqLow, NULL);
+			}
+			effects->eqReady = highOk;
+			effects->eqOn = highOk;
+			ok = highOk;
+		}
+		unlockEffects(effects);
+		return ok;
+	}
+
+	bool effectSetReverb(int groupId, float roomSize, float damping, float wet)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		Reverb* created = NULL;
+		if (wet > 0.0f && effects->reverb == NULL)
+		{
+			created = createReverb(effects->sampleRate);
+			if (created == NULL) return false;
+		}
+		float room = roomSize < 0.0f ? 0.0f : (roomSize > 1.0f ? 1.0f : roomSize);
+		float damp = damping < 0.0f ? 0.0f : (damping > 1.0f ? 1.0f : damping);
+		lockEffects(effects);
+		Reverb* old = NULL;
+		if (wet <= 0.0f)
+		{
+			old = effects->reverb;
+			effects->reverb = NULL;
+		}
+		else
+		{
+			if (created != NULL) effects->reverb = created;
+			effects->reverb->feedback = 0.7f + room * 0.28f;
+			effects->reverb->damping = damp * 0.4f;
+			effects->reverb->wet = wet > 1.0f ? 1.0f : wet;
+		}
+		unlockEffects(effects);
+		destroyReverb(old);
+		return true;
+	}
+
+	void effectSetDrive(int groupId, float amount)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		effects->drive = amount < 0.0f ? 0.0f : (amount > 1.0f ? 1.0f : amount);
+		unlockEffects(effects);
+	}
+
+	void effectSetBitcrush(int groupId, int bits, int downsample)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		effects->crushStep = bits > 0 && bits < 16 ? (float)(1 << (bits - 1)) : 0.0f;
+		effects->crushRate = downsample > 1 ? (ma_uint32)downsample : 1;
+		effects->crushCounter = 0;
+		unlockEffects(effects);
+	}
+
+	void soundSetSpatial(int id, bool enabled)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound != NULL) ma_sound_set_spatialization_enabled(&sound->sound, enabled ? MA_TRUE : MA_FALSE);
+	}
+
+	bool soundIsSpatial(int id)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		return sound != NULL && ma_sound_is_spatialization_enabled(&sound->sound);
+	}
+
+	void soundSetPosition(int id, float x, float y, float z)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound != NULL) ma_sound_set_position(&sound->sound, x, y, z);
+	}
+
+	void soundSetVelocity(int id, float x, float y, float z)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound != NULL) ma_sound_set_velocity(&sound->sound, x, y, z);
+	}
+
+	void soundSetDistance(int id, int model, float minDistance, float maxDistance, float rolloff)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL) return;
+		ma_attenuation_model attenuation = ma_attenuation_model_inverse;
+		if (model == 0) attenuation = ma_attenuation_model_none;
+		else if (model == 2) attenuation = ma_attenuation_model_linear;
+		else if (model == 3) attenuation = ma_attenuation_model_exponential;
+		ma_sound_set_attenuation_model(&sound->sound, attenuation);
+		ma_sound_set_min_distance(&sound->sound, minDistance > 0.0f ? minDistance : 1.0f);
+		ma_sound_set_max_distance(&sound->sound, maxDistance > 0.0f ? maxDistance : 3.402823e38f);
+		ma_sound_set_rolloff(&sound->sound, rolloff >= 0.0f ? rolloff : 1.0f);
+	}
+
+	void soundSetRelative(int id, bool relative)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound != NULL) ma_sound_set_positioning(&sound->sound, relative ? ma_positioning_relative : ma_positioning_absolute);
+	}
+
+	void soundSetDoppler(int id, float factor)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound != NULL) ma_sound_set_doppler_factor(&sound->sound, factor < 0.0f ? 0.0f : factor);
+	}
+
+	void listenerSetPosition(float x, float y, float z)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (engineActive) ma_engine_listener_set_position(&engine, 0, x, y, z);
+	}
+
+	void listenerSetDirection(float x, float y, float z)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (engineActive) ma_engine_listener_set_direction(&engine, 0, x, y, z);
+	}
+
+	void listenerSetVelocity(float x, float y, float z)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (engineActive) ma_engine_listener_set_velocity(&engine, 0, x, y, z);
+	}
+
+	void listenerSetWorldUp(float x, float y, float z)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (engineActive) ma_engine_listener_set_world_up(&engine, 0, x, y, z);
 	}
 
 	int deviceCount()
@@ -1800,5 +2169,164 @@ namespace hxminiaudio
 		ma_uint64 frame = (ma_uint64)(engineMilliseconds > 0 ? engineMilliseconds * rate / 1000.0 : 0);
 		ma_uint64 fade = (ma_uint64)(fadeMilliseconds > 0 ? fadeMilliseconds * rate / 1000.0 : 0);
 		ma_sound_set_stop_time_with_fade_in_pcm_frames(&sound->sound, frame, fade);
+	}
+}
+
+namespace
+{
+	const ma_uint32 CAPTURE_CHUNK = 1024;
+
+	ma_context captureContext;
+	bool captureContextActive = false;
+	ma_device captureDevice;
+	bool captureDeviceActive = false;
+	ma_encoder captureEncoder;
+	std::atomic<bool> captureWriting(false);
+	std::atomic<float> capturePeakValue(0.0f);
+	std::atomic<ma_uint64> capturedFrames(0);
+	std::vector<short> captureScratch;
+
+	ma_context* inputContext()
+	{
+		if (contextActive) return &context;
+		if (!captureContextActive) captureContextActive = ma_context_init(NULL, 0, NULL, &captureContext) == MA_SUCCESS;
+		return captureContextActive ? &captureContext : NULL;
+	}
+
+	bool captureDevices(ma_device_info** infos, ma_uint32* count)
+	{
+		ma_context* current = inputContext();
+		if (current == NULL) return false;
+		return ma_context_get_devices(current, NULL, NULL, infos, count) == MA_SUCCESS;
+	}
+
+	void captureCallback(ma_device* device, void* output, const void* input, ma_uint32 frameCount)
+	{
+		(void)output;
+		if (input == NULL) return;
+		const float* samples = (const float*)input;
+		ma_uint32 channels = device->capture.channels;
+		size_t total = (size_t)frameCount * channels;
+		float peak = 0.0f;
+		for (size_t i = 0; i < total; i++)
+		{
+			float value = fabsf(samples[i]);
+			if (value > peak) peak = value;
+		}
+		float previous = capturePeakValue.load(std::memory_order_relaxed);
+		while (peak > previous && !capturePeakValue.compare_exchange_weak(previous, peak, std::memory_order_relaxed)) {}
+
+		if (!captureWriting.load(std::memory_order_acquire)) return;
+		ma_uint32 done = 0;
+		while (done < frameCount)
+		{
+			ma_uint32 chunk = frameCount - done < CAPTURE_CHUNK ? frameCount - done : CAPTURE_CHUNK;
+			ma_pcm_f32_to_s16(captureScratch.data(), samples + (size_t)done * channels, (ma_uint64)chunk * channels, ma_dither_mode_none);
+			ma_encoder_write_pcm_frames(&captureEncoder, captureScratch.data(), chunk, NULL);
+			done += chunk;
+		}
+		capturedFrames.fetch_add(frameCount, std::memory_order_relaxed);
+	}
+}
+
+namespace hxminiaudio
+{
+	int captureDeviceCount()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		ma_device_info* infos = NULL;
+		ma_uint32 count = 0;
+		return captureDevices(&infos, &count) ? (int)count : 0;
+	}
+
+	const char* captureDeviceNameAt(int index)
+	{
+		static char name[256];
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		name[0] = '\0';
+		ma_device_info* infos = NULL;
+		ma_uint32 count = 0;
+		if (!captureDevices(&infos, &count) || index < 0 || (ma_uint32)index >= count) return name;
+		strncpy(name, infos[index].name, sizeof(name) - 1);
+		name[sizeof(name) - 1] = '\0';
+		return name;
+	}
+
+	bool captureDeviceIsDefault(int index)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		ma_device_info* infos = NULL;
+		ma_uint32 count = 0;
+		if (!captureDevices(&infos, &count) || index < 0 || (ma_uint32)index >= count) return false;
+		return infos[index].isDefault != 0;
+	}
+
+	bool captureStart(const char* path, int deviceIndex, int sampleRate, int channels)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		captureStop();
+		ma_context* current = inputContext();
+		ma_device_config config = ma_device_config_init(ma_device_type_capture);
+		config.capture.format = ma_format_f32;
+		config.capture.channels = channels > 0 ? (ma_uint32)(channels > 2 ? 2 : channels) : 1;
+		config.sampleRate = sampleRate > 0 ? (ma_uint32)sampleRate : 44100;
+		config.dataCallback = captureCallback;
+		ma_device_info* infos = NULL;
+		ma_uint32 count = 0;
+		if (deviceIndex >= 0 && captureDevices(&infos, &count) && (ma_uint32)deviceIndex < count) config.capture.pDeviceID = &infos[deviceIndex].id;
+		if (ma_device_init(current, &config, &captureDevice) != MA_SUCCESS) return false;
+		captureDeviceActive = true;
+
+		capturedFrames.store(0);
+		capturePeakValue.store(0.0f);
+		if (path != NULL && path[0] != '\0')
+		{
+			captureScratch.assign((size_t)CAPTURE_CHUNK * captureDevice.capture.channels, 0);
+			ma_encoder_config encoderConfig = ma_encoder_config_init(ma_encoding_format_wav, ma_format_s16, captureDevice.capture.channels, captureDevice.sampleRate);
+			if (ma_encoder_init_file(path, &encoderConfig, &captureEncoder) != MA_SUCCESS)
+			{
+				ma_device_uninit(&captureDevice);
+				captureDeviceActive = false;
+				return false;
+			}
+			captureWriting.store(true, std::memory_order_release);
+		}
+
+		if (ma_device_start(&captureDevice) != MA_SUCCESS)
+		{
+			captureStop();
+			return false;
+		}
+		return true;
+	}
+
+	double captureStop()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!captureDeviceActive) return 0;
+		ma_uint32 rate = captureDevice.sampleRate;
+		ma_device_uninit(&captureDevice);
+		captureDeviceActive = false;
+		bool writing = captureWriting.exchange(false);
+		if (writing) ma_encoder_uninit(&captureEncoder);
+		capturePeakValue.store(0.0f);
+		return rate > 0 ? (double)capturedFrames.load() * 1000.0 / rate : 0;
+	}
+
+	bool captureActive()
+	{
+		return captureDeviceActive;
+	}
+
+	float captureLevel()
+	{
+		return capturePeakValue.exchange(0.0f, std::memory_order_relaxed);
+	}
+
+	double captureTime()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!captureDeviceActive || captureDevice.sampleRate == 0) return 0;
+		return (double)capturedFrames.load() * 1000.0 / captureDevice.sampleRate;
 	}
 }

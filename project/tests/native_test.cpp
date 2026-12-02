@@ -174,6 +174,36 @@ int main()
 		std::remove(recordPath);
 	}
 
+	expect(hxminiaudio::effectSetEqualizer(-1, 6.0f, -3.0f, 2.0f, 0, 0, 0), "equalizer on master");
+	expect(hxminiaudio::effectSetReverb(-1, 0.8f, 0.5f, 0.4f), "reverb on master");
+	hxminiaudio::effectSetDrive(-1, 0.5f);
+	hxminiaudio::effectSetBitcrush(-1, 8, 2);
+	int fx = hxminiaudio::soundCreateTone(0, 440.0, 0.4f, -1);
+	expect(hxminiaudio::soundPlay(fx), "tone plays through effects");
+	wait(150);
+	float fxPeak = hxminiaudio::enginePeak();
+	expect(fxPeak > 0.0f && fxPeak < 4.0f && !std::isnan(fxPeak), "effects produce sound");
+	hxminiaudio::soundStop(fx);
+	hxminiaudio::effectClear(-1);
+	expect(hxminiaudio::effectSetReverb(-1, 0.5f, 0.5f, 0.0f), "reverb off");
+
+	hxminiaudio::soundSetSpatial(fx, true);
+	expect(hxminiaudio::soundIsSpatial(fx), "spatial on");
+	hxminiaudio::soundSetPosition(fx, 4.0f, 0.0f, 0.0f);
+	hxminiaudio::soundSetDistance(fx, 2, 1.0f, 10.0f, 1.0f);
+	hxminiaudio::listenerSetPosition(0.0f, 0.0f, 0.0f);
+	hxminiaudio::listenerSetDirection(0.0f, 0.0f, -1.0f);
+	expect(hxminiaudio::soundPlay(fx), "spatial tone plays");
+	wait(100);
+	hxminiaudio::soundStop(fx);
+	hxminiaudio::soundSetSpatial(fx, false);
+	expect(!hxminiaudio::soundIsSpatial(fx), "spatial off");
+	hxminiaudio::soundRelease(fx);
+
+	expect(hxminiaudio::captureDeviceCount() >= 0, "capture devices listed");
+	expect(!hxminiaudio::captureActive(), "capture idle");
+	expect(hxminiaudio::captureStop() == 0, "capture stop when idle");
+
 	hxminiaudio::soundRelease(tone);
 	hxminiaudio::soundRelease(noise);
 	hxminiaudio::engineShutdown();

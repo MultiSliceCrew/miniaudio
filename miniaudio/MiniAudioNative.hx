@@ -88,6 +88,29 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::soundSetToneAmplitude') static function soundSetToneAmplitude(id:Int, amplitude:cpp.Float32):Void;
 	@:native('::hxminiaudio::soundPlayAt') static function soundPlayAt(id:Int, engineMilliseconds:Float):Bool;
 	@:native('::hxminiaudio::soundStopAt') static function soundStopAt(id:Int, engineMilliseconds:Float, fadeMilliseconds:Float):Void;
+	@:native('::hxminiaudio::effectSetEqualizer') static function effectSetEqualizer(group:Int, lowDb:cpp.Float32, midDb:cpp.Float32, highDb:cpp.Float32, lowHz:Float, midHz:Float, highHz:Float):Bool;
+	@:native('::hxminiaudio::effectSetReverb') static function effectSetReverb(group:Int, roomSize:cpp.Float32, damping:cpp.Float32, wet:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectSetDrive') static function effectSetDrive(group:Int, amount:cpp.Float32):Void;
+	@:native('::hxminiaudio::effectSetBitcrush') static function effectSetBitcrush(group:Int, bits:Int, downsample:Int):Void;
+	@:native('::hxminiaudio::soundSetSpatial') static function soundSetSpatial(id:Int, enabled:Bool):Void;
+	@:native('::hxminiaudio::soundIsSpatial') static function soundIsSpatial(id:Int):Bool;
+	@:native('::hxminiaudio::soundSetPosition') static function soundSetPosition(id:Int, x:cpp.Float32, y:cpp.Float32, z:cpp.Float32):Void;
+	@:native('::hxminiaudio::soundSetVelocity') static function soundSetVelocity(id:Int, x:cpp.Float32, y:cpp.Float32, z:cpp.Float32):Void;
+	@:native('::hxminiaudio::soundSetDistance') static function soundSetDistance(id:Int, model:Int, minDistance:cpp.Float32, maxDistance:cpp.Float32, rolloff:cpp.Float32):Void;
+	@:native('::hxminiaudio::soundSetRelative') static function soundSetRelative(id:Int, relative:Bool):Void;
+	@:native('::hxminiaudio::soundSetDoppler') static function soundSetDoppler(id:Int, factor:cpp.Float32):Void;
+	@:native('::hxminiaudio::listenerSetPosition') static function listenerSetPosition(x:cpp.Float32, y:cpp.Float32, z:cpp.Float32):Void;
+	@:native('::hxminiaudio::listenerSetDirection') static function listenerSetDirection(x:cpp.Float32, y:cpp.Float32, z:cpp.Float32):Void;
+	@:native('::hxminiaudio::listenerSetVelocity') static function listenerSetVelocity(x:cpp.Float32, y:cpp.Float32, z:cpp.Float32):Void;
+	@:native('::hxminiaudio::listenerSetWorldUp') static function listenerSetWorldUp(x:cpp.Float32, y:cpp.Float32, z:cpp.Float32):Void;
+	@:native('::hxminiaudio::captureDeviceCount') static function captureDeviceCount():Int;
+	@:native('::hxminiaudio::captureDeviceNameAt') static function captureDeviceNameAt(index:Int):cpp.ConstCharStar;
+	@:native('::hxminiaudio::captureDeviceIsDefault') static function captureDeviceIsDefault(index:Int):Bool;
+	@:native('::hxminiaudio::captureStart') static function captureStart(path:cpp.ConstCharStar, deviceIndex:Int, sampleRate:Int, channels:Int):Bool;
+	@:native('::hxminiaudio::captureStop') static function captureStop():Float;
+	@:native('::hxminiaudio::captureActive') static function captureActive():Bool;
+	@:native('::hxminiaudio::captureLevel') static function captureLevel():cpp.Float32;
+	@:native('::hxminiaudio::captureTime') static function captureTime():Float;
 	@:native('::hxminiaudio::bufferPeak') static function bufferPeak(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, startFrame:Int, frameCount:Int, channel:Int):cpp.Float32;
 }
 #end

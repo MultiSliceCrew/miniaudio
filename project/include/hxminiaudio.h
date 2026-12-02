@@ -98,5 +98,31 @@ namespace hxminiaudio
 	bool soundPlayAt(int id, double engineMilliseconds);
 	void soundStopAt(int id, double engineMilliseconds, double fadeMilliseconds);
 
+	bool effectSetEqualizer(int groupId, float lowDb, float midDb, float highDb, double lowHz, double midHz, double highHz);
+	bool effectSetReverb(int groupId, float roomSize, float damping, float wet);
+	void effectSetDrive(int groupId, float amount);
+	void effectSetBitcrush(int groupId, int bits, int downsample);
+
+	void soundSetSpatial(int id, bool enabled);
+	bool soundIsSpatial(int id);
+	void soundSetPosition(int id, float x, float y, float z);
+	void soundSetVelocity(int id, float x, float y, float z);
+	void soundSetDistance(int id, int model, float minDistance, float maxDistance, float rolloff);
+	void soundSetRelative(int id, bool relative);
+	void soundSetDoppler(int id, float factor);
+	void listenerSetPosition(float x, float y, float z);
+	void listenerSetDirection(float x, float y, float z);
+	void listenerSetVelocity(float x, float y, float z);
+	void listenerSetWorldUp(float x, float y, float z);
+
+	int captureDeviceCount();
+	const char* captureDeviceNameAt(int index);
+	bool captureDeviceIsDefault(int index);
+	bool captureStart(const char* path, int deviceIndex, int sampleRate, int channels);
+	double captureStop();
+	bool captureActive();
+	float captureLevel();
+	double captureTime();
+
 	float bufferPeak(const unsigned char* data, int byteLength, int bitsPerSample, int channels, int startFrame, int frameCount, int channel);
 }
