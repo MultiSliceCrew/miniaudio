@@ -184,6 +184,40 @@ class MiniAudio
 		return result;
 	}
 
+	/**
+	 * Moves the listener used by spatial sounds.
+	 */
+	public static function setListenerPosition(x:Float, y:Float, z:Float):Void
+	{
+		#if cpp
+		if (ready) MiniAudioNative.listenerSetPosition(x, y, z);
+		#end
+	}
+
+	/**
+	 * Points the listener, `0, 0, -1` by default.
+	 */
+	public static function setListenerDirection(x:Float, y:Float, z:Float):Void
+	{
+		#if cpp
+		if (ready) MiniAudioNative.listenerSetDirection(x, y, z);
+		#end
+	}
+
+	public static function setListenerVelocity(x:Float, y:Float, z:Float):Void
+	{
+		#if cpp
+		if (ready) MiniAudioNative.listenerSetVelocity(x, y, z);
+		#end
+	}
+
+	public static function setListenerUp(x:Float, y:Float, z:Float):Void
+	{
+		#if cpp
+		if (ready) MiniAudioNative.listenerSetWorldUp(x, y, z);
+		#end
+	}
+
 	public static function startRecording(path:String):Bool
 	{
 		#if cpp

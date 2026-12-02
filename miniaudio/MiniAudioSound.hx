@@ -25,6 +25,18 @@ class MiniAudioSound
 	public var frequency(default, set):Float = 0;
 	public var amplitude(default, set):Float = 0;
 
+	/**
+	 * Whether the sound is placed in 3D space with `setPosition()`.
+	 */
+	public var spatial(get, set):Bool;
+
+	/**
+	 * Whether the position is relative to the listener instead of the world.
+	 */
+	public var relative(default, set):Bool = false;
+
+	public var doppler(default, set):Float = 1;
+
 	var completeArmed:Bool = false;
 
 	function new(id:Int)
@@ -104,6 +116,40 @@ class MiniAudioSound
 		#else
 		return null;
 		#end
+	}
+
+	/**
+	 * Places the sound in 3D space and turns on `spatial`.
+	 */
+	public function setPosition(x:Float, y:Float, z:Float):MiniAudioSound
+	{
+		#if cpp
+		if (!spatial) spatial = true;
+		MiniAudioNative.soundSetPosition(id, x, y, z);
+		#end
+		return this;
+	}
+
+	public function setVelocity(x:Float, y:Float, z:Float):MiniAudioSound
+	{
+		#if cpp
+		MiniAudioNative.soundSetVelocity(id, x, y, z);
+		#end
+		return this;
+	}
+
+	/**
+	 * Sets how the volume drops with distance.
+	 *
+	 * @param minDistance The distance where the volume starts to drop.
+	 * @param maxDistance The distance where it stops dropping, `0` for none.
+	 */
+	public function setDistance(model:MiniAudioAttenuation = INVERSE, minDistance:Float = 1, maxDistance:Float = 0, rolloff:Float = 1):MiniAudioSound
+	{
+		#if cpp
+		MiniAudioNative.soundSetDistance(id, model, minDistance, maxDistance, rolloff);
+		#end
+		return this;
 	}
 
 	public function playAt(engineTime:Float):MiniAudioSound
@@ -427,5 +473,40 @@ class MiniAudioSound
 		#else
 		return true;
 		#end
+	}
+
+	function get_spatial():Bool
+	{
+		#if cpp
+		return MiniAudioNative.soundIsSpatial(id);
+		#else
+		return false;
+		#end
+	}
+
+	function set_spatial(value:Bool):Bool
+	{
+		#if cpp
+		MiniAudioNative.soundSetSpatial(id, value);
+		#end
+		return value;
+	}
+
+	function set_relative(value:Bool):Bool
+	{
+		relative = value;
+		#if cpp
+		MiniAudioNative.soundSetRelative(id, value);
+		#end
+		return value;
+	}
+
+	function set_doppler(value:Float):Float
+	{
+		doppler = value < 0 ? 0 : value;
+		#if cpp
+		MiniAudioNative.soundSetDoppler(id, doppler);
+		#end
+		return doppler;
 	}
 }
