@@ -20,6 +20,9 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - Spectrum and waveform of the master output for visualizers.
 - Recording of the master output to a WAV file, written from the main thread so the audio thread never touches the disk.
 - Tone and noise generators, and sample accurate `playAt` and `stopAt` on the engine clock.
+- Three band equalizer, room reverb, drive and bitcrush on groups and the master output.
+- 3D spatial sounds with position, velocity, distance attenuation, doppler and a movable listener.
+- Microphone input with device selection, a level meter and recording to WAV.
 
 ## Platforms
 
@@ -103,6 +106,37 @@ var start:Float = MiniAudio.time + 500;
 song.playAt(start);
 song.stopAt(start + 10000, 300);
 ```
+
+More effects:
+
+```haxe
+MiniAudio.masterEffects.setEqualizer(4, 0, -2);
+music.effects.setReverb(0.8, 0.4, 0.35);
+music.effects.drive = 0.4;
+music.effects.setBitcrush(6, 3);
+voice.effects.radio(0.8);
+```
+
+3D sounds:
+
+```haxe
+var engine:MiniAudioSound = MiniAudioSound.fromAsset('assets/sounds/engine.ogg');
+engine.setPosition(5, 0, -3).setDistance(LINEAR, 1, 30);
+engine.looping = true;
+engine.play();
+MiniAudio.setListenerPosition(camera.x, camera.y, camera.z);
+MiniAudio.setListenerDirection(0, 0, -1);
+```
+
+Microphone:
+
+```haxe
+MiniAudioMicrophone.start('take.wav');
+var meter:Float = MiniAudioMicrophone.level;
+var milliseconds:Float = MiniAudioMicrophone.stop();
+```
+
+On Android and iOS the game must ask for the microphone permission before `MiniAudioMicrophone.start()`.
 
 With Lime, `MiniAudio.update()` runs every frame and the device follows the window focus. Set `MiniAudio.autoUpdate` or `MiniAudio.autoSuspend` to `false` to drive them yourself. Without Lime, call `MiniAudio.update()` from your loop.
 

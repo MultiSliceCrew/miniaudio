@@ -1,6 +1,14 @@
 Changelog
 =========
 
+1.3.0
+-----
+
+- Added a three band equalizer (`effects.setEqualizer`), room reverb (`setReverb`), `drive`, `setBitcrush` and a `radio` preset on groups and the master output.
+- Added 3D spatial sounds (`spatial`, `setPosition`, `setVelocity`, `setDistance`, `relative`, `doppler`) and the listener (`MiniAudio.setListenerPosition`, `setListenerDirection`, `setListenerVelocity`, `setListenerUp`).
+- Added `MiniAudioMicrophone` with input devices, a level meter and recording to WAV.
+- The native test covers the new effects, spatial sounds and the microphone API.
+
 1.2.0
 -----
 
