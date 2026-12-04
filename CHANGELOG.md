@@ -1,6 +1,15 @@
 Changelog
 =========
 
+1.4.0
+-----
+
+- Added time cues on sounds (`addCue`, `removeCue`, `hasCue`, `clearCues`, `cueCount`), fired from `MiniAudio.update()` and again on every loop.
+- Added `pause`, `resume`, `restart`, `crossfade`, `progress` and `remaining` on sounds.
+- Added `MiniAudioPlaylist` with crossfade, shuffle, repeat modes (`MiniAudioRepeat`), history for `previous` and `onTrackChange` / `onFinish`.
+- Added `MiniAudioBeat`, a beat detector on the master spectrum with a BPM estimate.
+- Added `MiniAudio.delay` and `MiniAudio.cancelDelay` for callbacks on the update loop.
+
 1.3.0
 -----
 

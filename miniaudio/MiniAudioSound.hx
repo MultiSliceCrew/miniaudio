@@ -37,7 +37,13 @@ class MiniAudioSound
 
 	public var doppler(default, set):Float = 1;
 
+	public var cueCount(get, never):Int;
+	public var progress(get, never):Float;
+	public var remaining(get, never):Float;
+
 	var completeArmed:Bool = false;
+	var cues:Array<MiniAudioCue> = [];
+	var lastCueTime:Float = -1;
 
 	function new(id:Int)
 	{
@@ -229,19 +235,140 @@ class MiniAudioSound
 	@:allow(miniaudio.MiniAudio)
 	function checkComplete():Bool
 	{
-		if (!completeArmed || !valid) return false;
-		if (looping || playing) return true;
-		completeArmed = false;
-		var callback:Void->Void = onComplete;
-		if (callback != null) callback();
-		return false;
+		if (!valid) return false;
+		if (cues.length > 0) updateCues();
+		if (completeArmed && !looping && !playing)
+		{
+			completeArmed = false;
+			var callback:Void->Void = onComplete;
+			if (callback != null) callback();
+		}
+		return valid && (completeArmed || cues.length > 0);
 	}
 
 	function armComplete():Void
 	{
-		if (onComplete == null) return;
-		completeArmed = true;
-		MiniAudio.track(this);
+		if (onComplete != null) completeArmed = true;
+		if (completeArmed || cues.length > 0) MiniAudio.track(this);
+	}
+
+	public function addCue(time:Float, callback:Void->Void, ?name:String, once:Bool = false):MiniAudioSound
+	{
+		if (callback == null) return this;
+		var cue:MiniAudioCue = {time: time, callback: callback, name: name, once: once};
+		var index:Int = 0;
+		while (index < cues.length && cues[index].time <= time)
+			index++;
+		cues.insert(index, cue);
+		if (valid) MiniAudio.track(this);
+		return this;
+	}
+
+	public function removeCue(name:String):Bool
+	{
+		var removed:Bool = false;
+		var i:Int = cues.length;
+		while (i-- > 0)
+		{
+			if (cues[i].name == name)
+			{
+				cues.splice(i, 1);
+				removed = true;
+			}
+		}
+		return removed;
+	}
+
+	public function hasCue(name:String):Bool
+	{
+		for (cue in cues)
+			if (cue.name == name) return true;
+		return false;
+	}
+
+	public function clearCues():Void
+	{
+		cues = [];
+		lastCueTime = -1;
+	}
+
+	function updateCues():Void
+	{
+		var now:Float = time;
+		if (!playing)
+		{
+			lastCueTime = now - 0.001;
+			return;
+		}
+		if (lastCueTime < 0)
+		{
+			fireCues(-1, now);
+		}
+		else if (now < lastCueTime)
+		{
+			if (looping && lastCueTime - now > length * 0.5)
+			{
+				fireCues(lastCueTime, Math.POSITIVE_INFINITY);
+				fireCues(-1, now);
+			}
+		}
+		else
+		{
+			fireCues(lastCueTime, now);
+		}
+		lastCueTime = now;
+	}
+
+	function fireCues(from:Float, to:Float):Void
+	{
+		var due:Array<MiniAudioCue> = [];
+		for (cue in cues)
+			if (cue.time > from && cue.time <= to) due.push(cue);
+		for (cue in due)
+		{
+			if (cue.once) cues.remove(cue);
+			cue.callback();
+		}
+	}
+
+	public function pause():MiniAudioSound
+	{
+		return stop();
+	}
+
+	public function resume():MiniAudioSound
+	{
+		return play();
+	}
+
+	public function restart():MiniAudioSound
+	{
+		time = 0;
+		lastCueTime = -1;
+		return play();
+	}
+
+	public function crossfade(next:MiniAudioSound, milliseconds:Float, volume:Float = 1):MiniAudioSound
+	{
+		fadeOut(milliseconds);
+		if (next != null) next.fadeIn(milliseconds, volume);
+		return next;
+	}
+
+	function get_cueCount():Int
+	{
+		return cues.length;
+	}
+
+	function get_progress():Float
+	{
+		var total:Float = length;
+		return total > 0 ? Math.min(1, time / total) : 0;
+	}
+
+	function get_remaining():Float
+	{
+		return Math.max(0, length - time);
 	}
 
 	static function wrap(id:Int, group:MiniAudioGroup):MiniAudioSound
@@ -335,6 +462,7 @@ class MiniAudioSound
 	{
 		completeArmed = false;
 		onComplete = null;
+		cues = [];
 		#if cpp
 		if (valid) MiniAudioNative.soundRelease(id);
 		#end

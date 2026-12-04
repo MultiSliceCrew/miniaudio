@@ -3,9 +3,9 @@
 	"url": "https://github.com/MultiSliceCrew/miniaudio",
 	"license": "MIT",
 	"tags": ["audio", "miniaudio", "cpp", "sound", "mobile", "native"],
-	"description": "Haxe/C++ bindings for miniaudio with sound groups, fades, delayed playback, loop points, metering, spectrum analysis, recording, generators, 3D sound, microphone input and focus handling.",
-	"version": "1.3.0",
-	"releasenote": "Equalizer, reverb, drive and bitcrush effects, 3D spatial sounds and microphone input.",
+	"description": "Haxe/C++ bindings for miniaudio with sound groups, fades, delayed playback, loop points, metering, spectrum analysis, recording, generators, 3D sound, microphone input, cues, playlists, beat detection and focus handling.",
+	"version": "1.4.0",
+	"releasenote": "Cues, crossfades, playlists, beat detection and delayed callbacks.",
 	"classPath": "",
 	"contributors": ["Brenninho"],
 	"dependencies": {}

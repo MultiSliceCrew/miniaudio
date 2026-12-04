@@ -23,6 +23,10 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - Three band equalizer, room reverb, drive and bitcrush on groups and the master output.
 - 3D spatial sounds with position, velocity, distance attenuation, doppler and a movable listener.
 - Microphone input with device selection, a level meter and recording to WAV.
+- Time cues on sounds, pause, resume, restart and crossfades.
+- Playlists with crossfade, shuffle, repeat modes and track history.
+- Beat detection with a BPM estimate from the master output.
+- Delayed callbacks on the update loop (`MiniAudio.delay`).
 
 ## Platforms
 
@@ -137,6 +141,35 @@ var milliseconds:Float = MiniAudioMicrophone.stop();
 ```
 
 On Android and iOS the game must ask for the microphone permission before `MiniAudioMicrophone.start()`.
+
+Cues and crossfades:
+
+```haxe
+var song:MiniAudioSound = MiniAudioSound.fromAsset('assets/music/song.ogg', true);
+song.addCue(12000, () -> trace('drop'), 'drop');
+song.play();
+song.crossfade(MiniAudioSound.fromAsset('assets/music/next.ogg', true), 2000);
+```
+
+Playlists:
+
+```haxe
+var playlist:MiniAudioPlaylist = new MiniAudioPlaylist(['assets/music/a.ogg', 'assets/music/b.ogg']);
+playlist.crossfade = 1500;
+playlist.shuffle = true;
+playlist.repeat = ALL;
+playlist.onTrackChange = (index, track) -> trace(track);
+playlist.play();
+```
+
+Beat detection:
+
+```haxe
+var beats:MiniAudioBeat = new MiniAudioBeat();
+beats.onBeat = () -> camera.zoom += 0.02;
+beats.update();
+var bpm:Float = beats.bpm;
+```
 
 With Lime, `MiniAudio.update()` runs every frame and the device follows the window focus. Set `MiniAudio.autoUpdate` or `MiniAudio.autoSuspend` to `false` to drive them yourself. Without Lime, call `MiniAudio.update()` from your loop.
 

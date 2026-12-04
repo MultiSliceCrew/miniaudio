@@ -28,6 +28,8 @@ class MiniAudio
 	static var trackedGroups:Array<MiniAudioGroup> = [];
 
 	static var hooked:Bool = false;
+	static var delayed:Array<{id:Int, time:Float, callback:Void->Void}> = [];
+	static var nextDelayId:Int = 0;
 	static var lastDeviceChanges:Int = 0;
 	#if cpp
 	static var floatBuffer:Array<cpp.Float32> = [];
@@ -49,6 +51,7 @@ class MiniAudio
 	{
 		trackedSounds = [];
 		trackedGroups = [];
+		delayed = [];
 		#if cpp
 		MiniAudioNative.engineShutdown();
 		#end
@@ -93,6 +96,22 @@ class MiniAudio
 			while (i-- > 0)
 				if (!trackedGroups[i].updateFade(now)) trackedGroups.splice(i, 1);
 		}
+		if (delayed.length > 0)
+		{
+			var now:Float = haxe.Timer.stamp() * 1000;
+			var due:Array<Void->Void> = [];
+			var i:Int = delayed.length;
+			while (i-- > 0)
+			{
+				if (delayed[i].time <= now)
+				{
+					due.unshift(delayed[i].callback);
+					delayed.splice(i, 1);
+				}
+			}
+			for (callback in due)
+				callback();
+		}
 		if (trackedSounds.length > 0)
 		{
 			var i:Int = trackedSounds.length;
@@ -114,6 +133,28 @@ class MiniAudio
 			if (trackedGroups.indexOf(item) < 0) trackedGroups.push(item);
 		}
 		hook();
+	}
+
+	public static function delay(milliseconds:Float, callback:Void->Void):Int
+	{
+		if (callback == null) return -1;
+		var id:Int = nextDelayId++;
+		delayed.push({id: id, time: haxe.Timer.stamp() * 1000 + milliseconds, callback: callback});
+		hook();
+		return id;
+	}
+
+	public static function cancelDelay(id:Int):Bool
+	{
+		for (entry in delayed)
+		{
+			if (entry.id == id)
+			{
+				delayed.remove(entry);
+				return true;
+			}
+		}
+		return false;
 	}
 
 	public static function devices():Array<{name:String, isDefault:Bool}>
