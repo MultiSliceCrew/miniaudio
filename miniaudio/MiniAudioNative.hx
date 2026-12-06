@@ -114,6 +114,13 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::bufferAnalyze') static function bufferAnalyze(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, sampleRate:Int, outMin:cpp.RawPointer<cpp.Float32>, outMax:cpp.RawPointer<cpp.Float32>, points:Int, stats:cpp.RawPointer<Float>):Int;
 	@:native('::hxminiaudio::fileAnalyze') static function fileAnalyze(path:cpp.ConstCharStar, outMin:cpp.RawPointer<cpp.Float32>, outMax:cpp.RawPointer<cpp.Float32>, points:Int, stats:cpp.RawPointer<Float>):Int;
 	@:native('::hxminiaudio::memoryAnalyze') static function memoryAnalyze(data:cpp.RawConstPointer<cpp.UInt8>, size:Int, outMin:cpp.RawPointer<cpp.Float32>, outMax:cpp.RawPointer<cpp.Float32>, points:Int, stats:cpp.RawPointer<Float>):Int;
+	@:native('::hxminiaudio::wallTime') static function wallTime():Float;
+	@:native('::hxminiaudio::engineWallAt') static function engineWallAt(engineMilliseconds:Float):Float;
+	@:native('::hxminiaudio::probeArm') static function probeArm(threshold:cpp.Float32):Bool;
+	@:native('::hxminiaudio::probeDisarm') static function probeDisarm():Void;
+	@:native('::hxminiaudio::probeResult') static function probeResult():Float;
+	@:native('::hxminiaudio::capturePeriod') static function capturePeriod():Float;
+	@:native('::hxminiaudio::playbackPeriod') static function playbackPeriod():Float;
 	@:native('::hxminiaudio::bufferPeak') static function bufferPeak(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, startFrame:Int, frameCount:Int, channel:Int):cpp.Float32;
 }
 #end

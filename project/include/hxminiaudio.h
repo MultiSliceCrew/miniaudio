@@ -122,6 +122,13 @@ namespace hxminiaudio
 	double captureStop();
 	bool captureActive();
 	float captureLevel();
+	double wallTime();
+	double engineWallAt(double engineMilliseconds);
+	bool probeArm(float threshold);
+	void probeDisarm();
+	double probeResult();
+	double capturePeriod();
+	double playbackPeriod();
 	double captureTime();
 
 	float bufferPeak(const unsigned char* data, int byteLength, int bitsPerSample, int channels, int startFrame, int frameCount, int channel);

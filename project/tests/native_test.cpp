@@ -226,5 +226,16 @@ int main()
 		expect(hxminiaudio::fileAnalyze("/nonexistent.wav", lows, highs, 16, stats) == -1, "missing file");
 	}
 
+	{
+		expect(!hxminiaudio::probeArm(0.2f), "probe needs capture");
+		expect(hxminiaudio::probeResult() < 0, "probe empty");
+		const double wall = hxminiaudio::wallTime();
+		expect(wall > 0, "wall clock");
+		wait(50);
+		const double renderAt = hxminiaudio::engineWallAt(hxminiaudio::engineTime() + 100);
+		expect(renderAt < 0 || std::fabs(renderAt - (hxminiaudio::wallTime() + 100)) < 150, "engine wall mapping");
+		expect(hxminiaudio::playbackPeriod() >= 0, "playback period");
+	}
+
 	return failures == 0 ? 0 : 1;
 }

@@ -1,6 +1,14 @@
 Changelog
 =========
 
+1.6.0
+-----
+
+- Added `MiniAudioLatencyProbe`, which plays clicks through the speaker and hears them through the microphone to measure the round trip latency, with an output latency estimate, the spread between clicks and a noise floor check.
+- Added `MiniAudio.outputPeriod`, the playback device's period in milliseconds.
+- The engine records when each output callback runs, so engine times can be turned into wall clock times, and the microphone timestamps the first sample above a threshold.
+- The native test covers the clock mapping.
+
 1.5.0
 -----
 

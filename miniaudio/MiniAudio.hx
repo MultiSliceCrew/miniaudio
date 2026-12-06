@@ -304,6 +304,17 @@ class MiniAudio
 		#end
 	}
 
+	public static var outputPeriod(get, never):Float;
+
+	static function get_outputPeriod():Float
+	{
+		#if cpp
+		return MiniAudioNative.playbackPeriod();
+		#else
+		return 0;
+		#end
+	}
+
 	public static function playTogether(sounds:Array<MiniAudioSound>, delayMilliseconds:Float = 30):Float
 	{
 		var at:Float = time + Math.max(0, delayMilliseconds);

@@ -8,6 +8,7 @@
 #include "hxminiaudio.h"
 
 #include <algorithm>
+#include <chrono>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -610,10 +611,20 @@ namespace
 		return sound;
 	}
 
+	double wallMilliseconds()
+	{
+		return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+	}
+
+	std::atomic<double> outputWall(0.0);
+	std::atomic<ma_uint64> outputFrame(0);
+
 	void dataCallback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
 	{
 		(void)pDevice;
 		(void)pInput;
+		outputFrame.store(ma_engine_get_time_in_pcm_frames(&engine), std::memory_order_relaxed);
+		outputWall.store(wallMilliseconds(), std::memory_order_release);
 		ma_engine_read_pcm_frames(&engine, pOutput, frameCount, NULL);
 	}
 
@@ -2344,18 +2355,38 @@ namespace
 		return ma_context_get_devices(current, NULL, NULL, infos, count) == MA_SUCCESS;
 	}
 
+	std::atomic<bool> probeArmed(false);
+	std::atomic<double> probeDetected(-1.0);
+	std::atomic<float> probeThreshold(0.2f);
+	std::atomic<double> probeArmedAt(0.0);
+
 	void captureCallback(ma_device* device, void* output, const void* input, ma_uint32 frameCount)
 	{
 		(void)output;
 		if (input == NULL) return;
+		const double now = wallMilliseconds();
 		const float* samples = (const float*)input;
 		ma_uint32 channels = device->capture.channels;
 		size_t total = (size_t)frameCount * channels;
 		float peak = 0.0f;
+		const bool armed = probeArmed.load(std::memory_order_acquire);
+		const float threshold = probeThreshold.load(std::memory_order_relaxed);
 		for (size_t i = 0; i < total; i++)
 		{
 			float value = fabsf(samples[i]);
 			if (value > peak) peak = value;
+			if (armed && value >= threshold)
+			{
+				const ma_uint32 rate = device->sampleRate > 0 ? device->sampleRate : 44100;
+				const double frame = (double)(i / channels);
+				const double at = now - ((double)frameCount - frame) * 1000.0 / rate;
+				if (at >= probeArmedAt.load(std::memory_order_relaxed))
+				{
+					probeDetected.store(at, std::memory_order_release);
+					probeArmed.store(false, std::memory_order_release);
+				}
+				break;
+			}
 		}
 		float previous = capturePeakValue.load(std::memory_order_relaxed);
 		while (peak > previous && !capturePeakValue.compare_exchange_weak(previous, peak, std::memory_order_relaxed)) {}
@@ -2462,6 +2493,53 @@ namespace hxminiaudio
 		return captureDeviceActive;
 	}
 
+	double wallTime()
+	{
+		return wallMilliseconds();
+	}
+
+	double engineWallAt(double engineMilliseconds)
+	{
+		if (!engineActive) return -1;
+		const ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		const double wall = outputWall.load(std::memory_order_acquire);
+		if (rate == 0 || wall <= 0) return -1;
+		const double frameMs = (double)outputFrame.load(std::memory_order_relaxed) * 1000.0 / rate;
+		return wall + (engineMilliseconds - frameMs);
+	}
+
+	bool probeArm(float threshold)
+	{
+		if (!captureDeviceActive) return false;
+		probeThreshold.store(threshold > 0 ? threshold : 0.2f);
+		probeDetected.store(-1.0);
+		probeArmedAt.store(wallMilliseconds());
+		probeArmed.store(true, std::memory_order_release);
+		return true;
+	}
+
+	void probeDisarm()
+	{
+		probeArmed.store(false, std::memory_order_release);
+	}
+
+	double probeResult()
+	{
+		return probeDetected.load(std::memory_order_acquire);
+	}
+
+	double capturePeriod()
+	{
+		if (!captureDeviceActive || captureDevice.capture.internalSampleRate == 0) return 0;
+		return (double)captureDevice.capture.internalPeriodSizeInFrames * 1000.0 / captureDevice.capture.internalSampleRate;
+	}
+
+	double playbackPeriod()
+	{
+		if (!deviceActive || device.playback.internalSampleRate == 0) return 0;
+		return (double)device.playback.internalPeriodSizeInFrames * 1000.0 / device.playback.internalSampleRate;
+	}
+
 	float captureLevel()
 	{
 		return capturePeakValue.exchange(0.0f, std::memory_order_relaxed);
@@ -2470,7 +2548,7 @@ namespace hxminiaudio
 	double captureTime()
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
-		if (!captureDeviceActive || captureDevice.sampleRate == 0) return 0;
+		if (!captureDeviceActive || captureDevice.capture.internalSampleRate == 0) return 0;
 		return (double)capturedFrames.load() * 1000.0 / captureDevice.sampleRate;
 	}
 }
