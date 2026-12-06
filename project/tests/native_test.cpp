@@ -210,5 +210,21 @@ int main()
 	expect(!hxminiaudio::recordActive(), "shutdown keeps recording stopped");
 
 	if (failures == 0) std::printf("ok\n");
+	{
+		float lows[16];
+		float highs[16];
+		double stats[6];
+		int frames = hxminiaudio::memoryAnalyze(wav.data(), (int)wav.size(), lows, highs, 16, stats);
+		expect(frames == 2205, "memory analyze frames");
+		expect(std::fabs(stats[0] - 100.0) < 1.0, "memory analyze length");
+		expect(stats[1] > 0.35 && stats[1] < 0.38, "memory analyze peak");
+		expect(stats[2] > 0.2 && stats[2] < 0.3, "memory analyze rms");
+		expect(highs[0] > 0.3 && lows[0] < -0.3, "memory analyze overview");
+		int pcmFrames = hxminiaudio::bufferAnalyze(wav.data() + 44, (int)wav.size() - 44, 16, 2, 22050, lows, highs, 16, stats);
+		expect(pcmFrames == 2205, "buffer analyze frames");
+		expect(stats[1] > 0.35 && stats[1] < 0.38, "buffer analyze peak");
+		expect(hxminiaudio::fileAnalyze("/nonexistent.wav", lows, highs, 16, stats) == -1, "missing file");
+	}
+
 	return failures == 0 ? 0 : 1;
 }

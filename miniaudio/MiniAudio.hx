@@ -304,6 +304,14 @@ class MiniAudio
 		#end
 	}
 
+	public static function playTogether(sounds:Array<MiniAudioSound>, delayMilliseconds:Float = 30):Float
+	{
+		var at:Float = time + Math.max(0, delayMilliseconds);
+		for (sound in sounds)
+			if (sound != null && sound.valid) sound.playAt(at);
+		return at;
+	}
+
 	public static function bufferPeak(bytes:Bytes, offset:Int, length:Int, bitsPerSample:Int, channels:Int, startFrame:Int, frameCount:Int, channel:Int = -1):Float
 	{
 		if (bytes == null || length <= 0 || channels <= 0 || frameCount <= 0) return 0;

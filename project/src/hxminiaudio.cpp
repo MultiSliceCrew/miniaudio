@@ -1915,6 +1915,150 @@ namespace hxminiaudio
 		return peak > 1.0f ? 1.0f : peak;
 	}
 
+	struct Analysis
+	{
+		std::vector<float> mono;
+		double sumSquares = 0;
+		float peak = 0;
+		double frames = 0;
+		int sampleRate = 0;
+		int channels = 0;
+	};
+
+	static void analysisFinish(Analysis& analysis, float* outMin, float* outMax, int points, double* stats)
+	{
+		const size_t total = analysis.mono.size();
+		if (outMin != NULL && outMax != NULL && points > 0)
+		{
+			for (int i = 0; i < points; i++)
+			{
+				size_t from = total * (size_t)i / (size_t)points;
+				size_t to = total * (size_t)(i + 1) / (size_t)points;
+				if (to <= from) to = from + 1;
+				float low = 0.0f;
+				float high = 0.0f;
+				for (size_t j = from; j < to && j < total; j++)
+				{
+					const float value = analysis.mono[j];
+					if (j == from || value < low) low = value;
+					if (j == from || value > high) high = value;
+				}
+				outMin[i] = low;
+				outMax[i] = high;
+			}
+		}
+		if (stats != NULL)
+		{
+			const double rate = analysis.sampleRate > 0 ? analysis.sampleRate : 1;
+			stats[0] = analysis.frames * 1000.0 / rate;
+			stats[1] = analysis.peak;
+			stats[2] = analysis.frames > 0 ? std::sqrt(analysis.sumSquares / analysis.frames) : 0.0;
+			stats[3] = analysis.sampleRate;
+			stats[4] = analysis.channels;
+			double gated = 0;
+			double gatedFrames = 0;
+			const size_t window = analysis.sampleRate > 0 ? (size_t)(analysis.sampleRate * 0.4) : 4096;
+			for (size_t start = 0; start < total; start += window)
+			{
+				double sum = 0;
+				size_t end = start + window < total ? start + window : total;
+				for (size_t j = start; j < end; j++) sum += (double)analysis.mono[j] * analysis.mono[j];
+				const double count = (double)(end - start);
+				if (count <= 0) continue;
+				const double mean = sum / count;
+				if (mean > 1.0e-7)
+				{
+					gated += sum;
+					gatedFrames += count;
+				}
+			}
+			stats[5] = gatedFrames > 0 ? std::sqrt(gated / gatedFrames) : 0.0;
+		}
+	}
+
+	int bufferAnalyze(const unsigned char* data, int byteLength, int bitsPerSample, int channels, int sampleRate, float* outMin, float* outMax, int points, double* stats)
+	{
+		if (data == NULL || channels <= 0 || bitsPerSample <= 0) return 0;
+		const int bytesPerSample = bitsPerSample / 8;
+		if (bytesPerSample <= 0) return 0;
+		const int totalFrames = byteLength / (bytesPerSample * channels);
+		Analysis analysis;
+		analysis.sampleRate = sampleRate;
+		analysis.channels = channels;
+		analysis.mono.resize(totalFrames);
+		for (int frame = 0; frame < totalFrames; frame++)
+		{
+			float sum = 0.0f;
+			for (int c = 0; c < channels; c++)
+			{
+				const float value = sampleAt(data, bitsPerSample, frame * channels + c);
+				const float magnitude = value < 0 ? -value : value;
+				if (magnitude > analysis.peak) analysis.peak = magnitude;
+				analysis.sumSquares += (double)value * value / channels;
+				sum += value;
+			}
+			analysis.mono[frame] = sum / channels;
+		}
+		analysis.frames = totalFrames;
+		analysisFinish(analysis, outMin, outMax, points, stats);
+		return totalFrames;
+	}
+
+	static int decoderAnalyze(ma_decoder* decoder, float* outMin, float* outMax, int points, double* stats)
+	{
+		Analysis analysis;
+		analysis.sampleRate = (int)decoder->outputSampleRate;
+		analysis.channels = (int)decoder->outputChannels;
+		const int channels = analysis.channels > 0 ? analysis.channels : 1;
+		ma_uint64 length = 0;
+		if (ma_decoder_get_length_in_pcm_frames(decoder, &length) == MA_SUCCESS && length > 0 && length < 0x7FFFFFFF) analysis.mono.reserve((size_t)length);
+		std::vector<float> chunk(4096 * channels);
+		while (true)
+		{
+			ma_uint64 read = 0;
+			const ma_result result = ma_decoder_read_pcm_frames(decoder, chunk.data(), 4096, &read);
+			for (ma_uint64 frame = 0; frame < read; frame++)
+			{
+				float sum = 0.0f;
+				for (int c = 0; c < channels; c++)
+				{
+					const float value = chunk[(size_t)frame * channels + c];
+					const float magnitude = value < 0 ? -value : value;
+					if (magnitude > analysis.peak) analysis.peak = magnitude;
+					analysis.sumSquares += (double)value * value / channels;
+					sum += value;
+				}
+				analysis.mono.push_back(sum / channels);
+			}
+			if (result != MA_SUCCESS || read == 0) break;
+		}
+		analysis.frames = (double)analysis.mono.size();
+		analysisFinish(analysis, outMin, outMax, points, stats);
+		return (int)analysis.mono.size();
+	}
+
+	int fileAnalyze(const char* path, float* outMin, float* outMax, int points, double* stats)
+	{
+		if (path == NULL) return -1;
+		ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+		ma_decoder decoder;
+		if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) return -1;
+		const int frames = decoderAnalyze(&decoder, outMin, outMax, points, stats);
+		ma_decoder_uninit(&decoder);
+		return frames;
+	}
+
+	int memoryAnalyze(const unsigned char* data, int size, float* outMin, float* outMax, int points, double* stats)
+	{
+		if (data == NULL || size <= 0) return -1;
+		ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+		ma_decoder decoder;
+		if (ma_decoder_init_memory(data, (size_t)size, &config, &decoder) != MA_SUCCESS) return -1;
+		const int frames = decoderAnalyze(&decoder, outMin, outMax, points, stats);
+		ma_decoder_uninit(&decoder);
+		return frames;
+	}
+
 	int deviceSelected()
 	{
 		return selectedDevice;

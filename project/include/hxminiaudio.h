@@ -125,4 +125,7 @@ namespace hxminiaudio
 	double captureTime();
 
 	float bufferPeak(const unsigned char* data, int byteLength, int bitsPerSample, int channels, int startFrame, int frameCount, int channel);
+	int bufferAnalyze(const unsigned char* data, int byteLength, int bitsPerSample, int channels, int sampleRate, float* outMin, float* outMax, int points, double* stats);
+	int fileAnalyze(const char* path, float* outMin, float* outMax, int points, double* stats);
+	int memoryAnalyze(const unsigned char* data, int size, float* outMin, float* outMax, int points, double* stats);
 }

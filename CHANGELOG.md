@@ -1,6 +1,14 @@
 Changelog
 =========
 
+1.5.0
+-----
+
+- Added `MiniAudioAnalysis` for whole sounds: length, peak, RMS, a gated loudness that skips silence, decibel values, crest factor, clipping, a min/max overview for waveform displays, and `gainTo(targetDb)` to normalize loudness without clipping. It reads files and encoded bytes (WAV, MP3, FLAC) or raw PCM, with a Haxe fallback for PCM on other targets.
+- Added `MiniAudio.playTogether()`, which starts several sounds on the same engine time.
+- Added `MiniAudioSync`, which keeps sounds such as an instrumental and its vocals aligned to a master sound and corrects drift past a tolerance.
+- The native test covers the analysis functions.
+
 1.4.0
 -----
 

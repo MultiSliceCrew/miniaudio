@@ -111,6 +111,9 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::captureActive') static function captureActive():Bool;
 	@:native('::hxminiaudio::captureLevel') static function captureLevel():cpp.Float32;
 	@:native('::hxminiaudio::captureTime') static function captureTime():Float;
+	@:native('::hxminiaudio::bufferAnalyze') static function bufferAnalyze(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, sampleRate:Int, outMin:cpp.RawPointer<cpp.Float32>, outMax:cpp.RawPointer<cpp.Float32>, points:Int, stats:cpp.RawPointer<Float>):Int;
+	@:native('::hxminiaudio::fileAnalyze') static function fileAnalyze(path:cpp.ConstCharStar, outMin:cpp.RawPointer<cpp.Float32>, outMax:cpp.RawPointer<cpp.Float32>, points:Int, stats:cpp.RawPointer<Float>):Int;
+	@:native('::hxminiaudio::memoryAnalyze') static function memoryAnalyze(data:cpp.RawConstPointer<cpp.UInt8>, size:Int, outMin:cpp.RawPointer<cpp.Float32>, outMax:cpp.RawPointer<cpp.Float32>, points:Int, stats:cpp.RawPointer<Float>):Int;
 	@:native('::hxminiaudio::bufferPeak') static function bufferPeak(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, startFrame:Int, frameCount:Int, channel:Int):cpp.Float32;
 }
 #end
