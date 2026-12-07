@@ -1,6 +1,11 @@
 Changelog
 =========
 
+1.6.1
+-----
+
+- Fixed a crash at startup on iOS when Lime also builds miniaudio: both defined the Objective-C class `ma_ios_notification_handler`, iOS used Lime's, and creating the device failed with an unrecognized selector. Ours is now `hxminiaudio_ios_notification_handler`.
+
 1.6.0
 -----
 

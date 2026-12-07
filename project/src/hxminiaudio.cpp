@@ -1,6 +1,7 @@
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_API static
 #define ma_atomic_global_lock hxminiaudio_ma_atomic_global_lock
+#define ma_ios_notification_handler hxminiaudio_ios_notification_handler
 #if defined(__APPLE__)
 #define MA_NO_RUNTIME_LINKING
 #endif
