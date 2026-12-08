@@ -1,6 +1,14 @@
 Changelog
 =========
 
+1.7.0
+-----
+
+- Added `MiniAudioSidechain`, which lowers a group while trigger sounds play above a threshold, with depth, attack, hold and release, for music that ducks under vocals or announcers.
+- Added `MiniAudioBank` for sound effects with variations that never repeat twice in a row, volume and pitch variance, cooldowns, voice limits and a decoded memory budget that unloads the least recently used sounds.
+- Added `MiniAudioMixer` with named snapshots of group volumes, faded transitions, `capture` and a `push` / `pop` stack for menus like pause.
+- `MiniAudio.update()` runs per frame updaters, used by the sidechain.
+
 1.6.1
 -----
 
