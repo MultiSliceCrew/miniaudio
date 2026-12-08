@@ -35,6 +35,8 @@ class MiniAudio
 	static var floatBuffer:Array<cpp.Float32> = [];
 	#end
 	static var focusSuspended:Bool = false;
+	static var updaters:Array<Float->Bool> = [];
+	static var lastUpdate:Float = -1;
 
 	public static function init(sampleRate:Int = 0, periodMilliseconds:Int = 0, lowLatency:Bool = true):Bool
 	{
@@ -118,6 +120,22 @@ class MiniAudio
 			while (i-- > 0)
 				if (!trackedSounds[i].checkComplete()) trackedSounds.splice(i, 1);
 		}
+		if (updaters.length > 0)
+		{
+			var now:Float = haxe.Timer.stamp() * 1000;
+			var elapsed:Float = lastUpdate < 0 ? 0 : now - lastUpdate;
+			lastUpdate = now;
+			var i:Int = updaters.length;
+			while (i-- > 0)
+				if (!updaters[i](elapsed)) updaters.splice(i, 1);
+		}
+	}
+
+	@:allow(miniaudio)
+	static function addUpdater(updater:Float->Bool):Void
+	{
+		if (updaters.indexOf(updater) < 0) updaters.push(updater);
+		hook();
 	}
 
 	@:allow(miniaudio.MiniAudioSound)
