@@ -27,6 +27,8 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - Playlists with crossfade, shuffle, repeat modes and track history.
 - Beat detection with a BPM estimate from the master output.
 - Delayed callbacks on the update loop (`MiniAudio.delay`).
+- `MiniAudioMeter` with attack and release ballistics, peak hold, clip detection and a decibel scale for VU meters.
+- `MiniAudioCalibrator`, a robust drift estimate (median offset and jitter) with confidence and a calibrated callback for audio sync.
 
 ## Platforms
 
@@ -169,6 +171,18 @@ var beats:MiniAudioBeat = new MiniAudioBeat();
 beats.onBeat = () -> camera.zoom += 0.02;
 beats.update();
 var bpm:Float = beats.bpm;
+```
+
+Meters and calibration:
+
+```haxe
+var meter:MiniAudioMeter = new MiniAudioMeter();
+meter.update(MiniAudio.peak, elapsed);
+var bar:Float = meter.normalized;
+
+var calibrator:MiniAudioCalibrator = new MiniAudioCalibrator();
+calibrator.onCalibrated = c -> offset = c.offset;
+calibrator.add(conductorTime - musicTime);
 ```
 
 With Lime, `MiniAudio.update()` runs every frame and the device follows the window focus. Set `MiniAudio.autoUpdate` or `MiniAudio.autoSuspend` to `false` to drive them yourself. Without Lime, call `MiniAudio.update()` from your loop.

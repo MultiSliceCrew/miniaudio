@@ -1,6 +1,12 @@
 Changelog
 =========
 
+1.8.0
+-----
+
+- Added `MiniAudioMeter`, a level meter with attack and release ballistics, peak hold and fall, clip detection and a decibel scale.
+- Added `MiniAudioCalibrator`, which keeps a window of drift samples and gives a median offset, jitter, confidence and an `onCalibrated` callback, rejecting outliers.
+
 1.7.0
 -----
 

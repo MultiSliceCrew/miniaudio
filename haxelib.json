@@ -4,7 +4,7 @@
 	"license": "MIT",
 	"tags": ["audio", "miniaudio", "cpp", "sound", "mobile", "native"],
 	"description": "Haxe/C++ bindings for miniaudio with sound groups, fades, delayed playback, loop points, metering, spectrum analysis, recording, generators, 3D sound, microphone input, cues, playlists, beat detection and focus handling.",
-	"version": "1.7.0",
+	"version": "1.8.0",
 	"releasenote": "Sidechain ducking, sound banks and mixer snapshots",
 	"classPath": "",
 	"contributors": ["Brenninho"],
