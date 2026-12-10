@@ -1,6 +1,11 @@
 Changelog
 =========
 
+1.9.0
+-----
+
+- Added `MiniAudioTempo.detect(lows, highs, length)`, which estimates the tempo and the first beat of a track from its analysis envelope (onset curve, autocorrelation with a comb over 2 and 4 beats, fine search to 0.01 BPM and phase search). It returns the BPM, the first beat offset in milliseconds and a confidence.
+
 1.8.0
 -----
 

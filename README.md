@@ -28,6 +28,7 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - Beat detection with a BPM estimate from the master output.
 - Delayed callbacks on the update loop (`MiniAudio.delay`).
 - `MiniAudioMeter` with attack and release ballistics, peak hold, clip detection and a decibel scale for VU meters.
+- `MiniAudioTempo`, offline tempo and first beat detection from a `MiniAudioAnalysis`.
 - `MiniAudioCalibrator`, a robust drift estimate (median offset and jitter) with confidence and a calibrated callback for audio sync.
 
 ## Platforms
