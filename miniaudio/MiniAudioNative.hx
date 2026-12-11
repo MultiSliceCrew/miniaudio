@@ -122,5 +122,15 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::capturePeriod') static function capturePeriod():Float;
 	@:native('::hxminiaudio::playbackPeriod') static function playbackPeriod():Float;
 	@:native('::hxminiaudio::bufferPeak') static function bufferPeak(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, startFrame:Int, frameCount:Int, channel:Int):cpp.Float32;
+	@:native('::hxminiaudio::effectSetCompressor') static function effectSetCompressor(group:Int, thresholdDb:cpp.Float32, ratio:cpp.Float32, attack:cpp.Float32, release:cpp.Float32, makeupDb:cpp.Float32, kneeDb:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectSetLimiter') static function effectSetLimiter(group:Int, ceilingDb:cpp.Float32, release:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectGetReduction') static function effectGetReduction(group:Int):cpp.Float32;
+	@:native('::hxminiaudio::effectSetChorus') static function effectSetChorus(group:Int, rate:cpp.Float32, depth:cpp.Float32, delay:cpp.Float32, feedback:cpp.Float32, mix:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectSetTremolo') static function effectSetTremolo(group:Int, rate:cpp.Float32, depth:cpp.Float32):Void;
+	@:native('::hxminiaudio::effectSetWidth') static function effectSetWidth(group:Int, width:cpp.Float32):Void;
+	@:native('::hxminiaudio::renderMixList') static function renderMixList(outPath:cpp.ConstCharStar, joinedPaths:cpp.ConstCharStar, offsets:cpp.RawPointer<Float>, volumes:cpp.RawPointer<Float>, pans:cpp.RawPointer<Float>, count:Int, sampleRate:Int, channels:Int, length:Float, normalizeDb:Float, effectsGroup:Int):Float;
+	@:native('::hxminiaudio::fileConvert') static function fileConvert(inPath:cpp.ConstCharStar, outPath:cpp.ConstCharStar, sampleRate:Int, channels:Int):Float;
+	@:native('::hxminiaudio::fileReverse') static function fileReverse(inPath:cpp.ConstCharStar, outPath:cpp.ConstCharStar):Float;
+	@:native('::hxminiaudio::fileTrim') static function fileTrim(inPath:cpp.ConstCharStar, outPath:cpp.ConstCharStar, start:Float, end:Float, fadeIn:Float, fadeOut:Float):Float;
 }
 #end

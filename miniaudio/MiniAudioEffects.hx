@@ -19,6 +19,15 @@ class MiniAudioEffects
 	public var reverbWet(default, null):Float = 0;
 	public var crushBits(default, null):Int = 0;
 	public var crushDownsample(default, null):Int = 1;
+	public var compressorThreshold(default, null):Float = 0;
+	public var compressorRatio(default, null):Float = 1;
+	public var limiterCeiling(default, null):Float = 0;
+	public var limiterOn(default, null):Bool = false;
+	public var chorusMix(default, null):Float = 0;
+	public var tremoloRate(default, null):Float = 0;
+	public var tremoloDepth(default, null):Float = 0;
+	public var width(default, set):Float = 1;
+	public var reduction(get, never):Float;
 
 	@:allow(miniaudio.MiniAudio)
 	@:allow(miniaudio.MiniAudioGroup)
@@ -126,6 +135,87 @@ class MiniAudioEffects
 		lowPass = clamped <= 0 ? 0 : 20000 * Math.pow(0.0075, clamped);
 	}
 
+	public function setCompressor(thresholdDb:Float = -18, ratio:Float = 4, attackMilliseconds:Float = 10, releaseMilliseconds:Float = 120, makeupDb:Float = 0, kneeDb:Float = 6):Bool
+	{
+		compressorThreshold = thresholdDb > 0 ? 0 : thresholdDb;
+		compressorRatio = ratio < 1 ? 1 : ratio;
+		#if cpp
+		return MiniAudioNative.effectSetCompressor(target, compressorThreshold, compressorRatio, attackMilliseconds, releaseMilliseconds, makeupDb, kneeDb);
+		#else
+		return false;
+		#end
+	}
+
+	public inline function clearCompressor():Void
+	{
+		setCompressor(0, 1, 0, 0, 0, 0);
+	}
+
+	public function setLimiter(ceilingDb:Float = -1, releaseMilliseconds:Float = 80):Bool
+	{
+		limiterCeiling = ceilingDb > 0 ? 0 : ceilingDb;
+		limiterOn = releaseMilliseconds > 0;
+		#if cpp
+		return MiniAudioNative.effectSetLimiter(target, limiterCeiling, releaseMilliseconds);
+		#else
+		return false;
+		#end
+	}
+
+	public inline function clearLimiter():Void
+	{
+		setLimiter(0, 0);
+	}
+
+	public function setChorus(rateHz:Float = 1.2, depthMilliseconds:Float = 3, delayMilliseconds:Float = 15, feedback:Float = 0.1, mix:Float = 0.5):Bool
+	{
+		chorusMix = mix < 0 ? 0 : (mix > 1 ? 1 : mix);
+		#if cpp
+		return MiniAudioNative.effectSetChorus(target, rateHz, depthMilliseconds, delayMilliseconds, feedback, chorusMix);
+		#else
+		return false;
+		#end
+	}
+
+	public inline function flanger(rateHz:Float = 0.25, feedback:Float = 0.6, mix:Float = 0.5):Bool
+	{
+		return setChorus(rateHz, 2.5, 1, feedback, mix);
+	}
+
+	public inline function clearChorus():Void
+	{
+		setChorus(0, 0, 0, 0, 0);
+	}
+
+	public function setTremolo(rateHz:Float, depth:Float = 0.5):Void
+	{
+		tremoloRate = rateHz < 0 ? 0 : rateHz;
+		tremoloDepth = depth < 0 ? 0 : (depth > 1 ? 1 : depth);
+		#if cpp
+		MiniAudioNative.effectSetTremolo(target, tremoloRate, tremoloDepth);
+		#end
+	}
+
+	public inline function clearTremolo():Void
+	{
+		setTremolo(0, 0);
+	}
+
+	public function master(loudness:Float = 1):Void
+	{
+		var amount:Float = loudness < 0 ? 0 : (loudness > 1 ? 1 : loudness);
+		setCompressor(-24 + 12 * (1 - amount), 2 + 2 * amount, 15, 150, 4 * amount, 8);
+		setLimiter(-1, 60);
+	}
+
+	public function underwater(amount:Float = 1):Void
+	{
+		var clamped:Float = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
+		muffle(clamped * 0.85);
+		if (clamped <= 0) clearChorus();
+		else setChorus(0.6, 4 * clamped, 18, 0.3, 0.5 * clamped);
+	}
+
 	public function clear():Void
 	{
 		@:bypassAccessor lowPass = 0;
@@ -143,6 +233,14 @@ class MiniAudioEffects
 		reverbWet = 0;
 		crushBits = 0;
 		crushDownsample = 1;
+		compressorThreshold = 0;
+		compressorRatio = 1;
+		limiterCeiling = 0;
+		limiterOn = false;
+		chorusMix = 0;
+		tremoloRate = 0;
+		tremoloDepth = 0;
+		@:bypassAccessor width = 1;
 		#if cpp
 		MiniAudioNative.effectClear(target);
 		#end
@@ -181,6 +279,24 @@ class MiniAudioEffects
 		MiniAudioNative.effectSetGain(target, gain);
 		#end
 		return gain;
+	}
+
+	function set_width(value:Float):Float
+	{
+		width = value < 0 ? 0 : (value > 3 ? 3 : value);
+		#if cpp
+		MiniAudioNative.effectSetWidth(target, width);
+		#end
+		return width;
+	}
+
+	function get_reduction():Float
+	{
+		#if cpp
+		return MiniAudioNative.effectGetReduction(target);
+		#else
+		return 0;
+		#end
 	}
 
 	function set_drive(value:Float):Float
