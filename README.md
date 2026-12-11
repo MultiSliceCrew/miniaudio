@@ -30,6 +30,10 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - `MiniAudioMeter` with attack and release ballistics, peak hold, clip detection and a decibel scale for VU meters.
 - `MiniAudioTempo`, offline tempo and first beat detection from a `MiniAudioAnalysis`.
 - `MiniAudioCalibrator`, a robust drift estimate (median offset and jitter) with confidence and a calibrated callback for audio sync.
+- OGG Vorbis decoding (stb_vorbis, kept in its own namespace so it never clashes with other copies), next to WAV, MP3 and FLAC.
+- Compressor with soft knee and makeup gain, a peak limiter, chorus and flanger, tremolo and stereo width on groups and the master output, with a gain reduction readout for meters.
+- `master()` and `underwater()` presets.
+- `MiniAudioRender`, offline mixing of files with offsets, volume and pan into a WAV, through a group's effects and with peak normalization, plus convert, reverse and trim with fades, all with async versions.
 
 ## Platforms
 
@@ -186,10 +190,38 @@ calibrator.onCalibrated = c -> offset = c.offset;
 calibrator.add(conductorTime - musicTime);
 ```
 
+Dynamics and modulation:
+
+```haxe
+MiniAudio.masterEffects.master();
+music.effects.setCompressor(-18, 4, 10, 120, 3);
+music.effects.setLimiter(-1);
+vocals.effects.setChorus(1.2, 3, 15, 0.1, 0.4);
+pause.effects.underwater(0.8);
+music.effects.width = 1.4;
+var gainReductionDb:Float = music.effects.reduction;
+```
+
+Offline rendering, for exporting a song or a chart preview:
+
+```haxe
+MiniAudioRender.mix('export/song.wav', [
+	{path: 'assets/songs/bopeebo/Inst.ogg'},
+	{path: 'assets/songs/bopeebo/Voices.ogg', volume: 0.9},
+	{path: 'assets/sounds/hit.ogg', offset: 1500, pan: -0.5}
+], {normalize: -1, effects: music.effects});
+
+MiniAudioRender.convertAsync('song.ogg', 'song.wav', 44100, 2, length -> trace(length));
+MiniAudioRender.reverse('scratch.ogg', 'scratch-reversed.wav');
+MiniAudioRender.trim('song.ogg', 'preview.wav', 30000, 45000, 500, 1500);
+```
+
+Render through a group that isn't playing, since the offline pass shares its effect state.
+
 With Lime, `MiniAudio.update()` runs every frame and the device follows the window focus. Set `MiniAudio.autoUpdate` or `MiniAudio.autoSuspend` to `false` to drive them yourself. Without Lime, call `MiniAudio.update()` from your loop.
 
 Check out the [sample](sample/) folder for a command line player.
 
 ## License
 
-The bindings are MIT. miniaudio is public domain or MIT-0, see [project/include/LICENSE-miniaudio](project/include/LICENSE-miniaudio).
+The bindings are MIT. miniaudio is public domain or MIT-0, see [project/include/LICENSE-miniaudio](project/include/LICENSE-miniaudio). stb_vorbis is public domain or MIT, see the end of [project/include/stb_vorbis.c](project/include/stb_vorbis.c); its `extern "C"` block can be turned off with `STB_VORBIS_NO_EXTERN_C`.

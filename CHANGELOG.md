@@ -1,6 +1,15 @@
 Changelog
 =========
 
+1.10.0
+------
+
+- OGG Vorbis now decodes everywhere: sounds, streams, decoded one shots, analysis and rendering. The bundled stb_vorbis is compiled inside a namespace, so it can't clash with another copy in the same app.
+- Added a compressor (threshold, ratio, attack, release, makeup gain and soft knee), a peak limiter with a hard ceiling, chorus with a `flanger` preset, tremolo and stereo `width` to `MiniAudioEffects`, plus `reduction` for gain reduction meters and the `master()` and `underwater()` presets.
+- Added `MiniAudioRender`: `mix` renders files with offsets, volume and pan into a WAV, optionally through a group's effects and normalized to a peak; `convert`, `reverse` and `trim` (with fades). Each has an async version that runs on a thread and calls back from `MiniAudio.update()`.
+- The effect chain can run on a buffer offline (`effectApplyBuffer`).
+- The native test covers the new effects, rendering and OGG decoding.
+
 1.9.0
 -----
 
