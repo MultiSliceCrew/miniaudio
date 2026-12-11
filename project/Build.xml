@@ -8,6 +8,7 @@
 		<compilerflag value="objective-c++" if="iphone"/>
 		<depend name="${this_dir}/include/miniaudio.h"/>
 		<depend name="${this_dir}/include/hxminiaudio.h"/>
+		<depend name="${this_dir}/include/stb_vorbis.c"/>
 		<file name="src/hxminiaudio.cpp" unless="iphone"/>
 		<file name="src/hxminiaudio.mm" if="iphone"/>
 	</files>
