@@ -63,7 +63,135 @@ static void wait(int milliseconds)
 	std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
 }
 
-int main()
+static float peakOf(const std::vector<float>& data)
+{
+	float peak = 0.0f;
+	for (float value : data) peak = std::fmax(peak, std::fabs(value));
+	return peak;
+}
+
+static std::vector<float> stereoSine(int rate, int frames, float amplitude, float frequency)
+{
+	std::vector<float> data((size_t)frames * 2);
+	for (int i = 0; i < frames; i++)
+	{
+		float value = amplitude * std::sin(2.0f * 3.14159265f * frequency * i / rate);
+		data[(size_t)i * 2] = value;
+		data[(size_t)i * 2 + 1] = value * 0.5f;
+	}
+	return data;
+}
+
+static bool fileExists(const char* path)
+{
+	FILE* file = std::fopen(path, "rb");
+	if (file == NULL) return false;
+	std::fclose(file);
+	return true;
+}
+
+static void testEffectsAndRender(int rate, const std::vector<unsigned char>& wav, const char* ogg)
+{
+	int fx = hxminiaudio::groupCreate(-1);
+	expect(fx >= 0, "effects group");
+	int channels = hxminiaudio::engineChannels();
+	if (channels != 2)
+	{
+		std::printf("skip stereo effect checks, %d channels\n", channels);
+		return;
+	}
+
+	std::vector<float> loud = stereoSine(rate, rate / 2, 0.9f, 220.0f);
+	expect(hxminiaudio::effectSetCompressor(fx, -20.0f, 4.0f, 1.0f, 50.0f, 0.0f, 6.0f), "compressor set");
+	expect(hxminiaudio::effectApplyBuffer(fx, loud.data(), rate / 2), "compressor applied");
+	expect(peakOf(loud) < 0.6f, "compressor lowers peaks");
+	expect(hxminiaudio::effectGetReduction(fx) < -5.0f, "compressor reports reduction");
+	hxminiaudio::effectSetCompressor(fx, 0, 1, 0, 0, 0, 0);
+
+	std::vector<float> hot = stereoSine(rate, rate / 4, 1.5f, 330.0f);
+	expect(hxminiaudio::effectSetLimiter(fx, -1.0f, 80.0f), "limiter set");
+	hxminiaudio::effectApplyBuffer(fx, hot.data(), rate / 4);
+	expect(peakOf(hot) <= 0.8913f + 1e-4f, "limiter holds the ceiling");
+	expect(hxminiaudio::effectGetReduction(fx) < -3.0f, "limiter reports reduction");
+	hxminiaudio::effectSetLimiter(fx, 0, 0);
+
+	std::vector<float> wide = stereoSine(rate, 512, 0.5f, 440.0f);
+	hxminiaudio::effectSetWidth(fx, 0.0f);
+	hxminiaudio::effectApplyBuffer(fx, wide.data(), 512);
+	bool mono = true;
+	for (int i = 0; i < 512; i++) if (std::fabs(wide[(size_t)i * 2] - wide[(size_t)i * 2 + 1]) > 1e-5f) mono = false;
+	expect(mono, "width 0 makes mono");
+	hxminiaudio::effectSetWidth(fx, 1.0f);
+
+	std::vector<float> trem = stereoSine(rate, rate, 0.5f, 440.0f);
+	std::vector<float> dry = trem;
+	hxminiaudio::effectSetTremolo(fx, 4.0f, 1.0f);
+	hxminiaudio::effectApplyBuffer(fx, trem.data(), rate);
+	float quiet = 1.0f;
+	for (int window = 0; window < rate - 256; window += 256)
+	{
+		float peak = 0.0f;
+		for (int i = window; i < window + 256; i++) peak = std::fmax(peak, std::fabs(trem[(size_t)i * 2]));
+		quiet = std::fmin(quiet, peak);
+	}
+	expect(quiet < 0.05f, "tremolo dips to silence");
+	hxminiaudio::effectSetTremolo(fx, 0, 0);
+
+	std::vector<float> wet = dry;
+	expect(hxminiaudio::effectSetChorus(fx, 1.5f, 3.0f, 12.0f, 0.2f, 0.6f), "chorus set");
+	hxminiaudio::effectApplyBuffer(fx, wet.data(), rate);
+	bool changed = false;
+	bool finite = true;
+	for (size_t i = 0; i < wet.size(); i++)
+	{
+		if (std::fabs(wet[i] - dry[i]) > 1e-3f) changed = true;
+		if (!std::isfinite(wet[i])) finite = false;
+	}
+	expect(changed && finite, "chorus changes the sound");
+	expect(hxminiaudio::effectSetChorus(fx, 0, 0, 0, 0, 0), "chorus off");
+	hxminiaudio::effectClear(fx);
+	hxminiaudio::groupRelease(fx);
+
+	const char* source = "/tmp/hxma_source.wav";
+	FILE* file = std::fopen(source, "wb");
+	std::fwrite(wav.data(), 1, wav.size(), file);
+	std::fclose(file);
+
+	const char* paths[2] = {source, source};
+	double offsets[2] = {0.0, 250.0};
+	float volumes[2] = {1.0f, 0.5f};
+	float pans[2] = {-1.0f, 1.0f};
+	double mixed = hxminiaudio::renderMix("/tmp/hxma_mix.wav", 2, paths, offsets, volumes, pans, 44100, 2, 0, -1.0f, -2);
+	expect(std::fabs(mixed - 350.0) < 2.0, "mix is as long as the last track");
+	float lows[8];
+	float highs[8];
+	double stats[6];
+	expect(hxminiaudio::fileAnalyze("/tmp/hxma_mix.wav", lows, highs, 8, stats) > 0, "mix readable");
+	expect(stats[1] > 0.85 && stats[1] < 0.9, "mix normalized to -1 dB");
+	expect(hxminiaudio::renderMix("/tmp/hxma_bad.wav", 1, paths, NULL, NULL, NULL, 44100, 2, 500.0, 0.0f, -2) > 499.0, "fixed length mix");
+
+	double converted = hxminiaudio::fileConvert(source, "/tmp/hxma_mono.wav", 8000, 1);
+	expect(std::fabs(converted - 100.0) < 2.0, "convert keeps length");
+	expect(hxminiaudio::fileAnalyze("/tmp/hxma_mono.wav", lows, highs, 8, stats) > 0 && std::fabs(stats[0] - 100.0) < 2.0, "converted readable");
+
+	expect(std::fabs(hxminiaudio::fileReverse(source, "/tmp/hxma_reverse.wav") - 100.0) < 1.0, "reverse keeps length");
+	double trimmed = hxminiaudio::fileTrim(source, "/tmp/hxma_trim.wav", 20.0, 70.0, 5.0, 5.0);
+	expect(std::fabs(trimmed - 50.0) < 1.0, "trim length");
+	expect(hxminiaudio::fileTrim(source, "/tmp/hxma_none.wav", 80.0, 20.0, 0, 0) < 0, "trim rejects empty range");
+	expect(hxminiaudio::fileConvert("/nonexistent.ogg", "/tmp/x.wav", 0, 0) < 0, "convert missing file");
+
+	if (ogg != NULL && fileExists(ogg))
+	{
+		int frames = hxminiaudio::fileAnalyze(ogg, lows, highs, 8, stats);
+		expect(frames > 0, "ogg decodes");
+		expect(hxminiaudio::fileConvert(ogg, "/tmp/hxma_ogg.wav", 0, 0) > 0, "ogg converts");
+		int sound = hxminiaudio::soundLoadFile(ogg, false);
+		expect(sound >= 0, "ogg loads as a sound");
+		if (sound >= 0) hxminiaudio::soundRelease(sound);
+	}
+}
+
+int main(int argc, char** argv)
 {
 	expect(hxminiaudio::engineInitEx(48000, 10, true), "engine starts");
 	int rate = hxminiaudio::engineSampleRate();
@@ -206,6 +334,8 @@ int main()
 
 	hxminiaudio::soundRelease(tone);
 	hxminiaudio::soundRelease(noise);
+	testEffectsAndRender(rate, wav, argc > 1 ? argv[1] : NULL);
+
 	hxminiaudio::engineShutdown();
 	expect(!hxminiaudio::recordActive(), "shutdown keeps recording stopped");
 

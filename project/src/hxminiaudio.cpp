@@ -1,3 +1,22 @@
+#include <assert.h>
+#include <limits.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#if defined(_MSC_VER) || defined(__MINGW32__)
+#include <malloc.h>
+#endif
+#if defined(__linux__) || defined(__linux) || defined(__sun__) || defined(__EMSCRIPTEN__) || defined(__NEWLIB__)
+#include <alloca.h>
+#endif
+#define STB_VORBIS_NO_EXTERN_C
+namespace hxminiaudio_vorbis
+{
+#include "stb_vorbis.c"
+}
+using namespace hxminiaudio_vorbis;
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_API static
 #define ma_atomic_global_lock hxminiaudio_ma_atomic_global_lock
@@ -15,6 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace
@@ -233,21 +253,69 @@ namespace
 		ma_uint32 crushRate;
 		ma_uint32 crushCounter;
 		float crushHold[8];
+		bool compOn;
+		float compThreshold;
+		float compRatio;
+		float compKnee;
+		float compMakeup;
+		float compAttack;
+		float compRelease;
+		float compEnvelope;
+		bool limitOn;
+		float limitCeiling;
+		float limitRelease;
+		float limitGain;
+		std::atomic<float> reduction;
+		float* chorus;
+		ma_uint32 chorusFrames;
+		ma_uint32 chorusCursor;
+		float chorusRate;
+		float chorusDepth;
+		float chorusDelay;
+		float chorusFeedback;
+		float chorusMix;
+		double chorusPhase;
+		float tremoloRate;
+		float tremoloDepth;
+		double tremoloPhase;
+		float width;
 		bool active;
 	};
 
-	void effectProcess(ma_node* node, const float** framesIn, ma_uint32* frameCountIn, float** framesOut, ma_uint32* frameCountOut)
+	const ma_uint32 CHORUS_MAX_MILLISECONDS = 80;
+
+	inline float decibelsToGain(float db)
 	{
-		EffectNode* self = (EffectNode*)node;
-		ma_uint32 count = *frameCountIn < *frameCountOut ? *frameCountIn : *frameCountOut;
+		return powf(10.0f, db / 20.0f);
+	}
+
+	inline float gainToDecibels(float gain)
+	{
+		return 20.0f * log10f(gain > 1e-9f ? gain : 1e-9f);
+	}
+
+	inline float timeCoefficient(float milliseconds, ma_uint32 sampleRate)
+	{
+		if (milliseconds <= 0.0f || sampleRate == 0) return 0.0f;
+		return expf(-1.0f / (milliseconds * 0.001f * (float)sampleRate));
+	}
+
+	float compressorCurve(float inputDb, float threshold, float ratio, float knee)
+	{
+		float over = inputDb - threshold;
+		if (knee > 0.0f && 2.0f * fabsf(over) <= knee)
+		{
+			float x = over + knee * 0.5f;
+			return inputDb + (1.0f / ratio - 1.0f) * x * x / (2.0f * knee);
+		}
+		if (over <= 0.0f) return inputDb;
+		return threshold + over / ratio;
+	}
+
+	void applyEffects(EffectNode* self, float* output, ma_uint32 count)
+	{
 		ma_uint32 channels = self->channels;
 		ma_uint32 samples = count * channels;
-		float* output = framesOut[0];
-		memcpy(output, framesIn[0], samples * sizeof(float));
-		*frameCountIn = count;
-		*frameCountOut = count;
-
-		if (self->busy.test_and_set(std::memory_order_acquire)) return;
 
 		if (self->hpfOn && self->hpfReady) ma_hpf_process_pcm_frames(&self->hpf, output, output, count);
 		if (self->lpfOn && self->lpfReady) ma_lpf_process_pcm_frames(&self->lpf, output, output, count);
@@ -257,6 +325,30 @@ namespace
 			ma_loshelf2_process_pcm_frames(&self->eqLow, output, output, count);
 			ma_peak2_process_pcm_frames(&self->eqMid, output, output, count);
 			ma_hishelf2_process_pcm_frames(&self->eqHigh, output, output, count);
+		}
+
+		if (self->compOn)
+		{
+			float peakReduction = 0.0f;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * channels;
+				float peak = 0.0f;
+				for (ma_uint32 c = 0; c < channels; c++)
+				{
+					float value = fabsf(sample[c]);
+					if (value > peak) peak = value;
+				}
+				float inputDb = gainToDecibels(peak);
+				float target = compressorCurve(inputDb, self->compThreshold, self->compRatio, self->compKnee) - inputDb;
+				float coefficient = target < self->compEnvelope ? self->compAttack : self->compRelease;
+				self->compEnvelope = coefficient * self->compEnvelope + (1.0f - coefficient) * target;
+				float gain = decibelsToGain(self->compEnvelope + self->compMakeup);
+				for (ma_uint32 c = 0; c < channels; c++)
+					sample[c] *= gain;
+				if (self->compEnvelope < peakReduction) peakReduction = self->compEnvelope;
+			}
+			self->reduction.store(peakReduction, std::memory_order_relaxed);
 		}
 
 		if (self->drive > 0.0f)
@@ -286,6 +378,51 @@ namespace
 					sample[c] = self->crushHold[c];
 				self->crushCounter++;
 				if (self->crushCounter >= (self->crushRate > 1 ? self->crushRate : 1)) self->crushCounter = 0;
+			}
+		}
+
+		if (self->chorus != NULL && self->chorusMix > 0.0f && self->chorusFrames > 1)
+		{
+			float rateStep = (float)(2.0 * MA_PI_D * self->chorusRate / (double)self->sampleRate);
+			float framesPerMs = (float)self->sampleRate * 0.001f;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * channels;
+				float* line = self->chorus + (size_t)self->chorusCursor * channels;
+				for (ma_uint32 c = 0; c < channels; c++)
+				{
+					double phase = self->chorusPhase + (c % 2 == 1 ? MA_PI_D * 0.5 : 0.0);
+					float modulation = 0.5f + 0.5f * (float)sin(phase);
+					float delay = (self->chorusDelay + self->chorusDepth * modulation) * framesPerMs;
+					if (delay < 1.0f) delay = 1.0f;
+					if (delay > (float)(self->chorusFrames - 2)) delay = (float)(self->chorusFrames - 2);
+					float read = (float)self->chorusCursor - delay;
+					while (read < 0.0f) read += (float)self->chorusFrames;
+					ma_uint32 index = (ma_uint32)read;
+					float fraction = read - (float)index;
+					ma_uint32 next = index + 1 >= self->chorusFrames ? 0 : index + 1;
+					float delayed = self->chorus[(size_t)index * channels + c] * (1.0f - fraction) + self->chorus[(size_t)next * channels + c] * fraction;
+					float input = sample[c];
+					line[c] = input + delayed * self->chorusFeedback;
+					sample[c] = input * (1.0f - self->chorusMix * 0.5f) + delayed * self->chorusMix;
+				}
+				self->chorusPhase += rateStep;
+				if (self->chorusPhase > 2.0 * MA_PI_D) self->chorusPhase -= 2.0 * MA_PI_D;
+				if (++self->chorusCursor >= self->chorusFrames) self->chorusCursor = 0;
+			}
+		}
+
+		if (self->tremoloDepth > 0.0f && self->tremoloRate > 0.0f)
+		{
+			double step = 2.0 * MA_PI_D * self->tremoloRate / (double)self->sampleRate;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float gain = 1.0f - self->tremoloDepth * (0.5f + 0.5f * (float)sin(self->tremoloPhase));
+				float* sample = output + (size_t)frame * channels;
+				for (ma_uint32 c = 0; c < channels; c++)
+					sample[c] *= gain;
+				self->tremoloPhase += step;
+				if (self->tremoloPhase > 2.0 * MA_PI_D) self->tremoloPhase -= 2.0 * MA_PI_D;
 			}
 		}
 
@@ -321,10 +458,63 @@ namespace
 			}
 		}
 
+		if (self->width != 1.0f && channels == 2)
+		{
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * 2;
+				float midValue = (sample[0] + sample[1]) * 0.5f;
+				float side = (sample[0] - sample[1]) * 0.5f * self->width;
+				sample[0] = midValue + side;
+				sample[1] = midValue - side;
+			}
+		}
+
 		if (self->gain != 1.0f)
 			for (ma_uint32 i = 0; i < samples; i++)
 				output[i] *= self->gain;
 
+		if (self->limitOn)
+		{
+			float least = 1.0f;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * channels;
+				float peak = 0.0f;
+				for (ma_uint32 c = 0; c < channels; c++)
+				{
+					float value = fabsf(sample[c]);
+					if (value > peak) peak = value;
+				}
+				float target = peak > self->limitCeiling ? self->limitCeiling / peak : 1.0f;
+				if (target < self->limitGain) self->limitGain = target;
+				else self->limitGain = self->limitRelease * self->limitGain + (1.0f - self->limitRelease) * target;
+				for (ma_uint32 c = 0; c < channels; c++)
+				{
+					float value = sample[c] * self->limitGain;
+					if (value > self->limitCeiling) value = self->limitCeiling;
+					else if (value < -self->limitCeiling) value = -self->limitCeiling;
+					sample[c] = value;
+				}
+				if (self->limitGain < least) least = self->limitGain;
+			}
+			float limited = gainToDecibels(least);
+			if (!self->compOn || limited < self->reduction.load(std::memory_order_relaxed)) self->reduction.store(limited, std::memory_order_relaxed);
+		}
+
+	}
+
+	void effectProcess(ma_node* node, const float** framesIn, ma_uint32* frameCountIn, float** framesOut, ma_uint32* frameCountOut)
+	{
+		EffectNode* self = (EffectNode*)node;
+		ma_uint32 count = *frameCountIn < *frameCountOut ? *frameCountIn : *frameCountOut;
+		float* output = framesOut[0];
+		memcpy(output, framesIn[0], (size_t)count * self->channels * sizeof(float));
+		*frameCountIn = count;
+		*frameCountOut = count;
+
+		if (self->busy.test_and_set(std::memory_order_acquire)) return;
+		applyEffects(self, output, count);
 		self->busy.clear(std::memory_order_release);
 	}
 
@@ -506,6 +696,32 @@ namespace
 		effects->crushRate = 1;
 		effects->crushCounter = 0;
 		memset(effects->crushHold, 0, sizeof(effects->crushHold));
+		effects->compOn = false;
+		effects->compThreshold = 0.0f;
+		effects->compRatio = 1.0f;
+		effects->compKnee = 0.0f;
+		effects->compMakeup = 0.0f;
+		effects->compAttack = 0.0f;
+		effects->compRelease = 0.0f;
+		effects->compEnvelope = 0.0f;
+		effects->limitOn = false;
+		effects->limitCeiling = 1.0f;
+		effects->limitRelease = 0.0f;
+		effects->limitGain = 1.0f;
+		effects->reduction.store(0.0f);
+		effects->chorus = NULL;
+		effects->chorusFrames = 0;
+		effects->chorusCursor = 0;
+		effects->chorusRate = 0.0f;
+		effects->chorusDepth = 0.0f;
+		effects->chorusDelay = 0.0f;
+		effects->chorusFeedback = 0.0f;
+		effects->chorusMix = 0.0f;
+		effects->chorusPhase = 0.0;
+		effects->tremoloRate = 0.0f;
+		effects->tremoloDepth = 0.0f;
+		effects->tremoloPhase = 0.0;
+		effects->width = 1.0f;
 		effects->active = false;
 		if (ma_node_init(ma_engine_get_node_graph(&engine), &config, NULL, effects) != MA_SUCCESS) return false;
 		ma_node_attach_output_bus(effects, 0, output, 0);
@@ -531,6 +747,8 @@ namespace
 		if (effects->hpfReady) ma_hpf_uninit(&effects->hpf, NULL);
 		if (effects->echo != NULL) free(effects->echo);
 		effects->echo = NULL;
+		if (effects->chorus != NULL) free(effects->chorus);
+		effects->chorus = NULL;
 		if (effects->eqReady)
 		{
 			ma_loshelf2_uninit(&effects->eqLow, NULL);
@@ -1482,6 +1700,126 @@ namespace hxminiaudio
 		effectSetReverb(groupId, 0, 0, 0);
 		effectSetDrive(groupId, 0);
 		effectSetBitcrush(groupId, 0, 1);
+		effectSetCompressor(groupId, 0, 1, 0, 0, 0, 0);
+		effectSetLimiter(groupId, 0, 0);
+		effectSetChorus(groupId, 0, 0, 0, 0, 0);
+		effectSetTremolo(groupId, 0, 0);
+		effectSetWidth(groupId, 1);
+	}
+
+	bool effectSetCompressor(int groupId, float thresholdDb, float ratio, float attackMilliseconds, float releaseMilliseconds, float makeupDb, float kneeDb)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		lockEffects(effects);
+		effects->compOn = ratio > 1.0f;
+		effects->compThreshold = thresholdDb > 0.0f ? 0.0f : thresholdDb;
+		effects->compRatio = ratio < 1.0f ? 1.0f : (ratio > 100.0f ? 100.0f : ratio);
+		effects->compKnee = kneeDb < 0.0f ? 0.0f : kneeDb;
+		effects->compMakeup = makeupDb;
+		effects->compAttack = timeCoefficient(attackMilliseconds, effects->sampleRate);
+		effects->compRelease = timeCoefficient(releaseMilliseconds, effects->sampleRate);
+		effects->compEnvelope = 0.0f;
+		if (!effects->compOn && !effects->limitOn) effects->reduction.store(0.0f);
+		unlockEffects(effects);
+		return true;
+	}
+
+	bool effectSetLimiter(int groupId, float ceilingDb, float releaseMilliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		lockEffects(effects);
+		effects->limitOn = releaseMilliseconds > 0.0f;
+		effects->limitCeiling = decibelsToGain(ceilingDb > 0.0f ? 0.0f : ceilingDb);
+		effects->limitRelease = timeCoefficient(releaseMilliseconds, effects->sampleRate);
+		effects->limitGain = 1.0f;
+		if (!effects->compOn && !effects->limitOn) effects->reduction.store(0.0f);
+		unlockEffects(effects);
+		return true;
+	}
+
+	float effectGetReduction(int groupId)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		return effects == NULL ? 0.0f : effects->reduction.load(std::memory_order_relaxed);
+	}
+
+	bool effectSetChorus(int groupId, float rateHz, float depthMilliseconds, float delayMilliseconds, float feedback, float mix)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		float* created = NULL;
+		ma_uint32 frames = (ma_uint32)((CHORUS_MAX_MILLISECONDS * effects->sampleRate) / 1000) + 2;
+		if (mix > 0.0f && effects->chorus == NULL)
+		{
+			created = (float*)calloc((size_t)frames * effects->channels, sizeof(float));
+			if (created == NULL) return false;
+		}
+		lockEffects(effects);
+		float* old = NULL;
+		if (mix <= 0.0f)
+		{
+			old = effects->chorus;
+			effects->chorus = NULL;
+			effects->chorusFrames = 0;
+			effects->chorusMix = 0.0f;
+		}
+		else
+		{
+			if (created != NULL)
+			{
+				effects->chorus = created;
+				effects->chorusFrames = frames;
+				effects->chorusCursor = 0;
+			}
+			float limit = (float)CHORUS_MAX_MILLISECONDS - 2.0f;
+			effects->chorusRate = rateHz < 0.0f ? 0.0f : (rateHz > 20.0f ? 20.0f : rateHz);
+			effects->chorusDelay = delayMilliseconds < 0.1f ? 0.1f : (delayMilliseconds > limit ? limit : delayMilliseconds);
+			float room = limit - effects->chorusDelay;
+			effects->chorusDepth = depthMilliseconds < 0.0f ? 0.0f : (depthMilliseconds > room ? room : depthMilliseconds);
+			effects->chorusFeedback = feedback < -0.95f ? -0.95f : (feedback > 0.95f ? 0.95f : feedback);
+			effects->chorusMix = mix > 1.0f ? 1.0f : mix;
+		}
+		unlockEffects(effects);
+		if (old != NULL) free(old);
+		return true;
+	}
+
+	void effectSetTremolo(int groupId, float rateHz, float depth)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		effects->tremoloRate = rateHz < 0.0f ? 0.0f : rateHz;
+		effects->tremoloDepth = depth < 0.0f ? 0.0f : (depth > 1.0f ? 1.0f : depth);
+		unlockEffects(effects);
+	}
+
+	void effectSetWidth(int groupId, float width)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		effects->width = width < 0.0f ? 0.0f : (width > 3.0f ? 3.0f : width);
+		unlockEffects(effects);
+	}
+
+	bool effectApplyBuffer(int groupId, float* data, int frames)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL || data == NULL || frames <= 0) return false;
+		lockEffects(effects);
+		applyEffects(effects, data, (ma_uint32)frames);
+		unlockEffects(effects);
+		return true;
 	}
 
 	bool effectSetEqualizer(int groupId, float lowDb, float midDb, float highDb, double lowHz, double midHz, double highHz)
@@ -2069,6 +2407,223 @@ namespace hxminiaudio
 		const int frames = decoderAnalyze(&decoder, outMin, outMax, points, stats);
 		ma_decoder_uninit(&decoder);
 		return frames;
+	}
+
+	bool decodeAll(const char* path, ma_uint32 sampleRate, ma_uint32 channels, std::vector<float>& out, ma_uint32* outRate, ma_uint32* outChannels)
+	{
+		if (path == NULL) return false;
+		ma_decoder_config config = ma_decoder_config_init(ma_format_f32, channels, sampleRate);
+		ma_decoder decoder;
+		if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) return false;
+		ma_uint32 rate = decoder.outputSampleRate;
+		ma_uint32 count = decoder.outputChannels;
+		if (outRate != NULL) *outRate = rate;
+		if (outChannels != NULL) *outChannels = count;
+		out.clear();
+		const ma_uint64 chunk = 4096;
+		std::vector<float> scratch((size_t)chunk * count);
+		for (;;)
+		{
+			ma_uint64 read = 0;
+			ma_result result = ma_decoder_read_pcm_frames(&decoder, scratch.data(), chunk, &read);
+			if (read > 0) out.insert(out.end(), scratch.begin(), scratch.begin() + (size_t)read * count);
+			if (result != MA_SUCCESS || read < chunk) break;
+		}
+		ma_decoder_uninit(&decoder);
+		return true;
+	}
+
+	ma_int64 writeWav(const char* path, const float* data, ma_uint64 frames, ma_uint32 channels, ma_uint32 sampleRate)
+	{
+		if (path == NULL || channels == 0 || sampleRate == 0) return -1;
+		ma_encoder_config config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_s16, channels, sampleRate);
+		ma_encoder encoder;
+		if (ma_encoder_init_file(path, &config, &encoder) != MA_SUCCESS) return -1;
+		const ma_uint64 chunk = 4096;
+		std::vector<ma_int16> scratch((size_t)chunk * channels);
+		ma_uint64 done = 0;
+		while (done < frames)
+		{
+			ma_uint64 count = frames - done < chunk ? frames - done : chunk;
+			const float* source = data + (size_t)done * channels;
+			for (ma_uint64 i = 0; i < count * channels; i++)
+			{
+				float value = source[i];
+				if (value > 1.0f) value = 1.0f;
+				else if (value < -1.0f) value = -1.0f;
+				scratch[(size_t)i] = (ma_int16)lrintf(value * 32767.0f);
+			}
+			ma_uint64 written = 0;
+			if (ma_encoder_write_pcm_frames(&encoder, scratch.data(), count, &written) != MA_SUCCESS) break;
+			done += written;
+			if (written < count) break;
+		}
+		ma_encoder_uninit(&encoder);
+		return (ma_int64)done;
+	}
+
+	void normalizeTo(std::vector<float>& data, float targetDb)
+	{
+		float peak = 0.0f;
+		for (float value : data)
+		{
+			float magnitude = fabsf(value);
+			if (magnitude > peak) peak = magnitude;
+		}
+		if (peak <= 1e-6f) return;
+		float gain = decibelsToGain(targetDb > 0.0f ? 0.0f : targetDb) / peak;
+		for (float& value : data) value *= gain;
+	}
+
+	double renderMix(const char* outPath, int count, const char** paths, const double* offsetsMilliseconds, const float* volumes, const float* pans, int sampleRate, int channels, double lengthMilliseconds, float normalizeDb, int effectsGroup)
+	{
+		if (outPath == NULL || count <= 0 || paths == NULL) return -1;
+		ma_uint32 rate = sampleRate > 0 ? (ma_uint32)sampleRate : 44100;
+		ma_uint32 outChannels = channels == 1 ? 1 : 2;
+		std::vector<std::vector<float>> tracks((size_t)count);
+		std::vector<ma_uint64> starts((size_t)count);
+		ma_uint64 total = 0;
+		for (int i = 0; i < count; i++)
+		{
+			if (!decodeAll(paths[i], rate, outChannels, tracks[(size_t)i], NULL, NULL)) return -1;
+			double offset = offsetsMilliseconds != NULL ? offsetsMilliseconds[i] : 0.0;
+			starts[(size_t)i] = offset > 0.0 ? (ma_uint64)llround(offset * rate / 1000.0) : 0;
+			ma_uint64 skip = offset < 0.0 ? (ma_uint64)llround(-offset * rate / 1000.0) : 0;
+			std::vector<float>& track = tracks[(size_t)i];
+			ma_uint64 frames = track.size() / outChannels;
+			if (skip > 0)
+			{
+				if (skip >= frames) track.clear();
+				else track.erase(track.begin(), track.begin() + (size_t)skip * outChannels);
+			}
+			ma_uint64 end = starts[(size_t)i] + track.size() / outChannels;
+			if (end > total) total = end;
+		}
+		if (lengthMilliseconds > 0.0) total = (ma_uint64)llround(lengthMilliseconds * rate / 1000.0);
+		std::vector<float> mix((size_t)total * outChannels, 0.0f);
+		for (int i = 0; i < count; i++)
+		{
+			const std::vector<float>& track = tracks[(size_t)i];
+			float volume = volumes != NULL ? volumes[i] : 1.0f;
+			float pan = pans != NULL ? pans[i] : 0.0f;
+			if (pan < -1.0f) pan = -1.0f;
+			if (pan > 1.0f) pan = 1.0f;
+			float angle = (pan + 1.0f) * (float)MA_PI_D * 0.25f;
+			float left = outChannels == 2 ? cosf(angle) * 1.41421356f : 1.0f;
+			float right = outChannels == 2 ? sinf(angle) * 1.41421356f : 1.0f;
+			if (left > 1.0f) left = 1.0f;
+			if (right > 1.0f) right = 1.0f;
+			ma_uint64 start = starts[(size_t)i];
+			ma_uint64 frames = track.size() / outChannels;
+			for (ma_uint64 frame = 0; frame < frames && start + frame < total; frame++)
+			{
+				float* target = mix.data() + (size_t)(start + frame) * outChannels;
+				const float* source = track.data() + (size_t)frame * outChannels;
+				if (outChannels == 2)
+				{
+					target[0] += source[0] * volume * left;
+					target[1] += source[1] * volume * right;
+				}
+				else target[0] += source[0] * volume;
+			}
+		}
+		if (effectsGroup >= -1)
+		{
+			std::lock_guard<std::recursive_mutex> guard(lock);
+			EffectNode* effects = findEffects(effectsGroup);
+			if (effects != NULL && effects->channels == outChannels)
+			{
+				lockEffects(effects);
+				const ma_uint32 block = 1024;
+				for (ma_uint64 frame = 0; frame < total; frame += block)
+				{
+					ma_uint32 frames = (ma_uint32)(total - frame < block ? total - frame : block);
+					applyEffects(effects, mix.data() + (size_t)frame * outChannels, frames);
+				}
+				unlockEffects(effects);
+			}
+		}
+		if (normalizeDb < 0.0f) normalizeTo(mix, normalizeDb);
+		ma_int64 written = writeWav(outPath, mix.data(), total, outChannels, rate);
+		return written < 0 ? -1 : (double)written * 1000.0 / rate;
+	}
+
+	double renderMixList(const char* outPath, const char* joinedPaths, const double* offsetsMilliseconds, const double* volumes, const double* pans, int count, int sampleRate, int channels, double lengthMilliseconds, double normalizeDb, int effectsGroup)
+	{
+		if (joinedPaths == NULL || count <= 0) return -1;
+		std::vector<std::string> names;
+		const char* start = joinedPaths;
+		for (const char* cursor = joinedPaths;; cursor++)
+		{
+			if (*cursor == '\n' || *cursor == '\0')
+			{
+				names.emplace_back(start, (size_t)(cursor - start));
+				if (*cursor == '\0') break;
+				start = cursor + 1;
+			}
+		}
+		if ((int)names.size() != count) return -1;
+		std::vector<const char*> paths((size_t)count);
+		std::vector<float> volumeList((size_t)count);
+		std::vector<float> panList((size_t)count);
+		for (int i = 0; i < count; i++)
+		{
+			paths[(size_t)i] = names[(size_t)i].c_str();
+			volumeList[(size_t)i] = volumes != NULL ? (float)volumes[i] : 1.0f;
+			panList[(size_t)i] = pans != NULL ? (float)pans[i] : 0.0f;
+		}
+		return renderMix(outPath, count, paths.data(), offsetsMilliseconds, volumeList.data(), panList.data(), sampleRate, channels, lengthMilliseconds, (float)normalizeDb, effectsGroup);
+	}
+
+	double fileConvert(const char* inPath, const char* outPath, int sampleRate, int channels)
+	{
+		std::vector<float> data;
+		ma_uint32 rate = 0;
+		ma_uint32 count = 0;
+		if (!decodeAll(inPath, sampleRate > 0 ? (ma_uint32)sampleRate : 0, channels > 0 ? (ma_uint32)channels : 0, data, &rate, &count)) return -1;
+		ma_int64 written = writeWav(outPath, data.data(), data.size() / count, count, rate);
+		return written < 0 ? -1 : (double)written * 1000.0 / rate;
+	}
+
+	double fileReverse(const char* inPath, const char* outPath)
+	{
+		std::vector<float> data;
+		ma_uint32 rate = 0;
+		ma_uint32 count = 0;
+		if (!decodeAll(inPath, 0, 0, data, &rate, &count)) return -1;
+		ma_uint64 frames = data.size() / count;
+		for (ma_uint64 a = 0, b = frames > 0 ? frames - 1 : 0; a < b; a++, b--)
+			for (ma_uint32 c = 0; c < count; c++)
+				std::swap(data[(size_t)a * count + c], data[(size_t)b * count + c]);
+		ma_int64 written = writeWav(outPath, data.data(), frames, count, rate);
+		return written < 0 ? -1 : (double)written * 1000.0 / rate;
+	}
+
+	double fileTrim(const char* inPath, const char* outPath, double startMilliseconds, double endMilliseconds, double fadeInMilliseconds, double fadeOutMilliseconds)
+	{
+		std::vector<float> data;
+		ma_uint32 rate = 0;
+		ma_uint32 count = 0;
+		if (!decodeAll(inPath, 0, 0, data, &rate, &count)) return -1;
+		ma_uint64 frames = data.size() / count;
+		ma_uint64 first = startMilliseconds > 0.0 ? (ma_uint64)llround(startMilliseconds * rate / 1000.0) : 0;
+		ma_uint64 last = endMilliseconds > 0.0 ? (ma_uint64)llround(endMilliseconds * rate / 1000.0) : frames;
+		if (last > frames) last = frames;
+		if (first >= last) return -1;
+		ma_uint64 length = last - first;
+		float* start = data.data() + (size_t)first * count;
+		ma_uint64 fadeIn = fadeInMilliseconds > 0.0 ? (ma_uint64)llround(fadeInMilliseconds * rate / 1000.0) : 0;
+		ma_uint64 fadeOut = fadeOutMilliseconds > 0.0 ? (ma_uint64)llround(fadeOutMilliseconds * rate / 1000.0) : 0;
+		if (fadeIn > length) fadeIn = length;
+		if (fadeOut > length) fadeOut = length;
+		for (ma_uint64 frame = 0; frame < fadeIn; frame++)
+			for (ma_uint32 c = 0; c < count; c++)
+				start[(size_t)frame * count + c] *= (float)frame / (float)fadeIn;
+		for (ma_uint64 frame = 0; frame < fadeOut; frame++)
+			for (ma_uint32 c = 0; c < count; c++)
+				start[(size_t)(length - 1 - frame) * count + c] *= (float)frame / (float)fadeOut;
+		ma_int64 written = writeWav(outPath, start, length, count, rate);
+		return written < 0 ? -1 : (double)written * 1000.0 / rate;
 	}
 
 	int deviceSelected()

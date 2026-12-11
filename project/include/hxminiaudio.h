@@ -135,4 +135,18 @@ namespace hxminiaudio
 	int bufferAnalyze(const unsigned char* data, int byteLength, int bitsPerSample, int channels, int sampleRate, float* outMin, float* outMax, int points, double* stats);
 	int fileAnalyze(const char* path, float* outMin, float* outMax, int points, double* stats);
 	int memoryAnalyze(const unsigned char* data, int size, float* outMin, float* outMax, int points, double* stats);
+
+	bool effectSetCompressor(int groupId, float thresholdDb, float ratio, float attackMilliseconds, float releaseMilliseconds, float makeupDb, float kneeDb);
+	bool effectSetLimiter(int groupId, float ceilingDb, float releaseMilliseconds);
+	float effectGetReduction(int groupId);
+	bool effectSetChorus(int groupId, float rateHz, float depthMilliseconds, float delayMilliseconds, float feedback, float mix);
+	void effectSetTremolo(int groupId, float rateHz, float depth);
+	void effectSetWidth(int groupId, float width);
+	bool effectApplyBuffer(int groupId, float* data, int frames);
+
+	double renderMix(const char* outPath, int count, const char** paths, const double* offsetsMilliseconds, const float* volumes, const float* pans, int sampleRate, int channels, double lengthMilliseconds, float normalizeDb, int effectsGroup);
+	double renderMixList(const char* outPath, const char* joinedPaths, const double* offsetsMilliseconds, const double* volumes, const double* pans, int count, int sampleRate, int channels, double lengthMilliseconds, double normalizeDb, int effectsGroup);
+	double fileConvert(const char* inPath, const char* outPath, int sampleRate, int channels);
+	double fileReverse(const char* inPath, const char* outPath);
+	double fileTrim(const char* inPath, const char* outPath, double startMilliseconds, double endMilliseconds, double fadeInMilliseconds, double fadeOutMilliseconds);
 }
