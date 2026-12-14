@@ -1,6 +1,18 @@
 Changelog
 =========
 
+1.11.0
+------
+
+- Sounds have a `speed` from 0.25x to 4x. With `preservePitch` (the default) the tone stays the same, using a WSOLA time stretcher with cubic resampling that only runs while the speed or pitch shift isn't 1. `pitchShift` moves the tone in semitones without changing the speed. `time` subtracts the stretcher's delay, and `stretchLatency` reports it.
+- Added `MiniAudioStems`: stems start, pause and seek on the same engine sample, can be muted one by one, share speed, pitch shift and looping, report `drift()` and resync when they move apart (for example when a stream can't decode fast enough), and call `onComplete` at the end.
+- Native `soundsPlayTogether`, `soundsStopTogether` and `soundsDrift` behind it.
+- `MiniAudioSound.fromPcm` plays raw 8, 16, 24 bit or float PCM from `Bytes`.
+- Added `MiniAudioStream`, a push stream with a lock free queue for audio made at runtime (voice chat, emulators, video, synthesis), with `queued`, `space`, `underruns` and `clear()`.
+- Added `MiniAudioLoad` and `MiniAudioSound.loadAsync`, `loadBytesAsync` and `loadAssetAsync`, which decode on a native thread and hand the sound back from `MiniAudio.update()`. Loads can be cancelled.
+- Effects: an eight band parametric equalizer with `MiniAudioFilter` types, a noise gate with hold and range, `MiniAudioDistortion` modes (soft, hard, fold, fuzz, tube) with a mix, a pitch shifter, auto pan, a six stage phaser, and the `telephone()` and `chipmunk()` presets.
+- The native test covers the new effects, time stretching, stems, PCM, push streams and async loading.
+
 1.10.0
 ------
 

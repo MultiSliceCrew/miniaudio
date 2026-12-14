@@ -35,7 +35,7 @@ class MiniAudioEffects
 	public var distortionMix(default, null):Float = 0;
 
 	/**
-	 * Moves the tone up or down in semitones without changing the speed, from `-24` to `24`. Adds about 60 ms of delay while it's on.
+	 * Moves the tone up or down in semitones without changing the speed, from `-24` to `24`. Adds about 60 to 80 ms of delay while it's on.
 	 */
 	public var pitchShift(default, set):Float = 0;
 

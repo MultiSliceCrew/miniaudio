@@ -33,6 +33,10 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - OGG Vorbis decoding (stb_vorbis, kept in its own namespace so it never clashes with other copies), next to WAV, MP3 and FLAC.
 - Compressor with soft knee and makeup gain, a peak limiter, chorus and flanger, tremolo and stereo width on groups and the master output, with a gain reduction readout for meters.
 - `master()` and `underwater()` presets.
+- Speed from 0.25x to 4x with time stretching that keeps the tone (WSOLA), and a pitch shift in semitones that keeps the speed. `time` accounts for the stretcher's delay.
+- `MiniAudioStems`: an instrumental and vocals (or any number of stems) that play, pause and seek on the same sample, mute stems, and resync themselves when they drift.
+- Raw PCM sounds from `Bytes`, `MiniAudioStream` push streams for audio generated or received at runtime, and `MiniAudioLoad` for decoding big files on a background thread.
+- An eight band parametric equalizer (peak, shelves, low and high pass, band pass, notch), a noise gate, five distortion modes, a pitch shifter, auto pan and a phaser, plus `telephone()` and `chipmunk()` presets.
 - `MiniAudioRender`, offline mixing of files with offsets, volume and pan into a WAV, through a group's effects and with peak normalization, plus convert, reverse and trim with fades, all with async versions.
 
 ## Platforms
@@ -201,6 +205,61 @@ pause.effects.underwater(0.8);
 music.effects.width = 1.4;
 var gainReductionDb:Float = music.effects.reduction;
 ```
+
+Speed and pitch:
+
+```haxe
+song.speed = 1.5;
+song.preservePitch = true;
+song.pitchShift = -2;
+var heard:Float = song.time;
+```
+
+Instrumental and vocals in sync:
+
+```haxe
+var stems:MiniAudioStems = new MiniAudioStems(music);
+stems.addFile('inst', 'assets/songs/bopeebo/Inst.ogg');
+stems.addFile('player', 'assets/songs/bopeebo/Voices-bf.ogg');
+stems.addFile('opponent', 'assets/songs/bopeebo/Voices-dad.ogg');
+stems.onComplete = endSong;
+stems.play(0);
+stems.mute('player');
+stems.speed = 0.75;
+stems.pause();
+stems.seek(30000);
+stems.resume();
+```
+
+Sounds from memory and code:
+
+```haxe
+var raw:MiniAudioSound = MiniAudioSound.fromPcm(bytes, 16, 2, 44100);
+
+var voice:MiniAudioStream = MiniAudioStream.create(1, 48000, 300);
+voice.push(packet, 16);
+voice.play();
+
+MiniAudioSound.loadAsync('mods/song/Inst.ogg', sound -> if (sound != null) sound.play());
+var load:MiniAudioLoad = MiniAudioSound.loadBytesAsync(zipEntry, onLoaded);
+load.cancel();
+```
+
+More effects:
+
+```haxe
+music.effects.setBand(0, LOW_SHELF, 120, 4);
+music.effects.setBand(1, PEAK, 2500, -3, 1.4);
+music.effects.setBand(2, HIGH_PASS, 40);
+mic.effects.setGate(-45);
+guitar.effects.setDistortion(FUZZ, 0.6, 0.8);
+vocals.effects.pitchShift = 5;
+pads.effects.setAutoPan(0.25);
+synth.effects.setPhaser(0.4, 0.7, 0.5, 0.6);
+radio.effects.telephone();
+```
+
+The pitch shifter and time stretching add about 60 to 80 ms of delay while they're on.
 
 Offline rendering, for exporting a song or a chart preview:
 
