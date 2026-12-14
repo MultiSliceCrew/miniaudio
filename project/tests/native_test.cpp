@@ -231,6 +231,56 @@ static void testStems(int rate, const std::vector<unsigned char>& wav)
 	hxminiaudio::soundRelease(stems[1]);
 }
 
+static void testBytes(int rate, const std::vector<unsigned char>& wav)
+{
+	std::vector<unsigned char> pcm(wav.begin() + 44, wav.end());
+	int raw = hxminiaudio::soundLoadPcm(pcm.data(), (int)pcm.size(), 16, 2, 22050, -1);
+	expect(raw >= 0, "raw pcm loads");
+	expect(std::fabs(hxminiaudio::soundGetLength(raw) - 100.0) < 2.0, "raw pcm length");
+	expect(hxminiaudio::soundLoadPcm(pcm.data(), (int)pcm.size(), 12, 2, 22050, -1) < 0, "raw pcm rejects odd bit depth");
+	hxminiaudio::soundRelease(raw);
+
+	int stream = hxminiaudio::streamCreate(2, 22050, 500, -1);
+	expect(stream >= 0, "push stream created");
+	expect(hxminiaudio::streamPush(stream, pcm.data(), (int)pcm.size(), 16) == 2205, "push stream accepts pcm");
+	expect(std::fabs(hxminiaudio::streamQueued(stream) - 100.0) < 1.0, "push stream queued");
+	std::vector<float> chunk = stereoSine(22050, 2205, 0.3f, 440.0f);
+	expect(hxminiaudio::streamPushFloat(stream, chunk.data(), 2205) == 2205, "push stream accepts floats");
+	expect(hxminiaudio::streamSpace(stream) > 250.0, "push stream space");
+	expect(hxminiaudio::soundPlay(stream), "push stream plays");
+	wait(400);
+	expect(hxminiaudio::streamQueued(stream) < 1.0, "push stream drains");
+	expect(hxminiaudio::streamUnderruns(stream) >= 1, "push stream counts underruns");
+	expect(hxminiaudio::soundIsPlaying(stream), "push stream keeps playing when empty");
+	hxminiaudio::streamPushFloat(stream, chunk.data(), 2205);
+	hxminiaudio::streamClear(stream);
+	wait(50);
+	expect(hxminiaudio::streamQueued(stream) < 1.0, "push stream clears");
+	hxminiaudio::soundRelease(stream);
+
+	int job = hxminiaudio::loadAsyncMemory(wav.data(), (int)wav.size());
+	expect(job > 0, "async load started");
+	int state = 0;
+	for (int i = 0; i < 200 && state == 0; i++)
+	{
+		wait(5);
+		state = hxminiaudio::jobState(job);
+	}
+	expect(state == 1, "async load finished");
+	int loaded = hxminiaudio::jobTake(job, -1);
+	expect(loaded >= 0, "async sound taken");
+	expect(std::fabs(hxminiaudio::soundGetLength(loaded) - 100.0) < 2.0, "async sound length");
+	expect(hxminiaudio::jobTake(job, -1) < 0, "async job taken once");
+	hxminiaudio::soundRelease(loaded);
+	int missing = hxminiaudio::loadAsyncFile("/nonexistent.ogg");
+	for (int i = 0; i < 200 && hxminiaudio::jobState(missing) == 0; i++) wait(5);
+	expect(hxminiaudio::jobState(missing) == -1, "async load fails on missing file");
+	hxminiaudio::jobCancel(missing);
+	int cancelled = hxminiaudio::loadAsyncMemory(wav.data(), (int)wav.size());
+	hxminiaudio::jobCancel(cancelled);
+	expect(hxminiaudio::jobTake(cancelled, -1) < 0, "cancelled job can't be taken");
+}
+
 static void testEffectsAndRender(int rate, const std::vector<unsigned char>& wav, const char* ogg)
 {
 	int fx = hxminiaudio::groupCreate(-1);
@@ -479,6 +529,7 @@ int main(int argc, char** argv)
 	testMoreEffects(rate, wav);
 	testSpeed(rate, wav);
 	testStems(rate, wav);
+	testBytes(rate, wav);
 
 	hxminiaudio::engineShutdown();
 	expect(!hxminiaudio::recordActive(), "shutdown keeps recording stopped");

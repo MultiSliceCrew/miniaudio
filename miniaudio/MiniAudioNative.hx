@@ -147,5 +147,18 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::soundsPlayTogether') static function soundsPlayTogether(ids:cpp.RawConstPointer<Int>, count:Int, from:Float, delay:Float):Float;
 	@:native('::hxminiaudio::soundsStopTogether') static function soundsStopTogether(ids:cpp.RawConstPointer<Int>, count:Int, delay:Float):Float;
 	@:native('::hxminiaudio::soundsDrift') static function soundsDrift(ids:cpp.RawConstPointer<Int>, count:Int):Float;
+	@:native('::hxminiaudio::soundLoadPcm') static function soundLoadPcm(data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int, channels:Int, sampleRate:Int, group:Int):Int;
+	@:native('::hxminiaudio::streamCreate') static function streamCreate(channels:Int, sampleRate:Int, bufferMilliseconds:Float, group:Int):Int;
+	@:native('::hxminiaudio::streamPush') static function streamPush(id:Int, data:cpp.RawConstPointer<cpp.UInt8>, byteLength:Int, bitsPerSample:Int):Int;
+	@:native('::hxminiaudio::streamPushFloat') static function streamPushFloat(id:Int, data:cpp.RawConstPointer<cpp.Float32>, frames:Int):Int;
+	@:native('::hxminiaudio::streamQueued') static function streamQueued(id:Int):Float;
+	@:native('::hxminiaudio::streamSpace') static function streamSpace(id:Int):Float;
+	@:native('::hxminiaudio::streamUnderruns') static function streamUnderruns(id:Int):Int;
+	@:native('::hxminiaudio::streamClear') static function streamClear(id:Int):Void;
+	@:native('::hxminiaudio::loadAsyncMemory') static function loadAsyncMemory(data:cpp.RawConstPointer<cpp.UInt8>, size:Int):Int;
+	@:native('::hxminiaudio::loadAsyncFile') static function loadAsyncFile(path:cpp.ConstCharStar):Int;
+	@:native('::hxminiaudio::jobState') static function jobState(id:Int):Int;
+	@:native('::hxminiaudio::jobTake') static function jobTake(id:Int, group:Int):Int;
+	@:native('::hxminiaudio::jobCancel') static function jobCancel(id:Int):Void;
 }
 #end

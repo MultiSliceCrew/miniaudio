@@ -92,6 +92,40 @@ class MiniAudioSound
 		#end
 	}
 
+	/**
+	 * Plays raw interleaved PCM (8, 16, 24 bit integer or 32 bit float) without a file header.
+	 */
+	public static function fromPcm(bytes:Bytes, bitsPerSample:Int = 16, channels:Int = 2, sampleRate:Int = 44100, ?group:MiniAudioGroup, offset:Int = 0, ?length:Int):MiniAudioSound
+	{
+		#if cpp
+		if (bytes == null || !MiniAudio.init()) return null;
+		var size:Int = length != null ? length : bytes.length - offset;
+		if (offset < 0 || size <= 0 || offset + size > bytes.length) return null;
+		var id:Int = MiniAudioNative.soundLoadPcm(cpp.Pointer.arrayElem(bytes.getData(), offset).constRaw, size, bitsPerSample, channels, sampleRate, group != null ? group.id : -1);
+		return wrap(id, group);
+		#else
+		return null;
+		#end
+	}
+
+	/**
+	 * Decodes a file on a background thread, so big songs load without freezing the game.
+	 */
+	public static inline function loadAsync(path:String, onLoad:MiniAudioSound->Void, ?group:MiniAudioGroup):MiniAudioLoad
+	{
+		return MiniAudioLoad.file(path, onLoad, group);
+	}
+
+	public static inline function loadBytesAsync(bytes:Bytes, onLoad:MiniAudioSound->Void, ?group:MiniAudioGroup):MiniAudioLoad
+	{
+		return MiniAudioLoad.bytes(bytes, onLoad, group);
+	}
+
+	public static inline function loadAssetAsync(key:String, onLoad:MiniAudioSound->Void, ?group:MiniAudioGroup):MiniAudioLoad
+	{
+		return MiniAudioLoad.asset(key, onLoad, group);
+	}
+
 	public static function decoded(bytes:Bytes, ?group:MiniAudioGroup):MiniAudioSound
 	{
 		#if cpp
@@ -391,6 +425,7 @@ class MiniAudioSound
 		return Math.max(0, length - time);
 	}
 
+	@:allow(miniaudio)
 	static function wrap(id:Int, group:MiniAudioGroup):MiniAudioSound
 	{
 		if (id < 0) return null;
