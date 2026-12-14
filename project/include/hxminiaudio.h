@@ -143,6 +143,13 @@ namespace hxminiaudio
 	void effectSetTremolo(int groupId, float rateHz, float depth);
 	void effectSetWidth(int groupId, float width);
 	bool effectApplyBuffer(int groupId, float* data, int frames);
+	bool effectSetBand(int groupId, int index, int type, double frequency, float gainDb, float q);
+	void effectClearBands(int groupId);
+	bool effectSetGate(int groupId, float thresholdDb, float rangeDb, float attackMilliseconds, float holdMilliseconds, float releaseMilliseconds);
+	void effectSetDistortion(int groupId, int mode, float amount, float mix);
+	bool effectSetPitchShift(int groupId, float semitones);
+	void effectSetAutoPan(int groupId, float rateHz, float depth);
+	void effectSetPhaser(int groupId, float rateHz, float depth, float feedback, float mix);
 
 	double renderMix(const char* outPath, int count, const char** paths, const double* offsetsMilliseconds, const float* volumes, const float* pans, int sampleRate, int channels, double lengthMilliseconds, float normalizeDb, int effectsGroup);
 	double renderMixList(const char* outPath, const char* joinedPaths, const double* offsetsMilliseconds, const double* volumes, const double* pans, int count, int sampleRate, int channels, double lengthMilliseconds, double normalizeDb, int effectsGroup);

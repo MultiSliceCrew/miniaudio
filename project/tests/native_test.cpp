@@ -90,6 +90,103 @@ static bool fileExists(const char* path)
 	return true;
 }
 
+
+static float dominantFrequency(const std::vector<float>& data, int rate, int startFrame, int frames)
+{
+	int crossings = 0;
+	float previous = data[(size_t)startFrame * 2];
+	for (int i = startFrame + 1; i < startFrame + frames; i++)
+	{
+		float value = data[(size_t)i * 2];
+		if (previous < 0.0f && value >= 0.0f) crossings++;
+		previous = value;
+	}
+	return crossings * (float)rate / frames;
+}
+
+static float windowPeak(const std::vector<float>& data, int startFrame, int frames)
+{
+	float peak = 0.0f;
+	for (size_t i = (size_t)startFrame * 2; i < (size_t)(startFrame + frames) * 2 && i < data.size(); i++)
+		if (std::fabs(data[i]) > peak) peak = std::fabs(data[i]);
+	return peak;
+}
+
+static bool finite(const std::vector<float>& data)
+{
+	for (float value : data) if (std::isnan(value) || std::isinf(value)) return false;
+	return true;
+}
+
+static void testMoreEffects(int rate, const std::vector<unsigned char>& wav)
+{
+	int fx = hxminiaudio::groupCreate(-1);
+	if (hxminiaudio::engineChannels() != 2 || fx < 0) return;
+
+	std::vector<float> up = stereoSine(rate, rate, 0.5f, 440.0f);
+	expect(hxminiaudio::effectSetPitchShift(fx, 12.0f), "pitch shift up set");
+	hxminiaudio::effectApplyBuffer(fx, up.data(), rate);
+	float upFrequency = dominantFrequency(up, rate, rate / 2, rate / 2);
+	expect(std::fabs(upFrequency - 880.0f) < 30.0f, "pitch shift up an octave");
+	expect(windowPeak(up, rate / 2, rate / 2) > 0.3f, "pitch shift keeps level");
+
+	std::vector<float> down = stereoSine(rate, rate, 0.5f, 440.0f);
+	hxminiaudio::effectSetPitchShift(fx, -12.0f);
+	hxminiaudio::effectApplyBuffer(fx, down.data(), rate);
+	float downFrequency = dominantFrequency(down, rate, rate / 2, rate / 2);
+	expect(std::fabs(downFrequency - 220.0f) < 20.0f, "pitch shift down an octave");
+	hxminiaudio::effectSetPitchShift(fx, 0.0f);
+
+	std::vector<float> treble = stereoSine(rate, rate / 2, 0.5f, 6000.0f);
+	expect(hxminiaudio::effectSetBand(fx, 0, 3, 400.0, 0.0f, 0.707f), "band low pass set");
+	hxminiaudio::effectApplyBuffer(fx, treble.data(), rate / 2);
+	expect(windowPeak(treble, rate / 4, rate / 4) < 0.05f, "band low pass cuts treble");
+	std::vector<float> tone = stereoSine(rate, rate / 2, 0.1f, 1000.0f);
+	expect(hxminiaudio::effectSetBand(fx, 0, 0, 1000.0, 12.0f, 1.0f), "band peak set");
+	hxminiaudio::effectApplyBuffer(fx, tone.data(), rate / 2);
+	float boosted = windowPeak(tone, rate / 4, rate / 4);
+	expect(boosted > 0.35f && boosted < 0.45f, "band peak boosts 12 dB");
+	hxminiaudio::effectClearBands(fx);
+	std::vector<float> flat = stereoSine(rate, 512, 0.25f, 1000.0f);
+	std::vector<float> flatDry = flat;
+	hxminiaudio::effectApplyBuffer(fx, flat.data(), 512);
+	expect(flat == flatDry, "cleared bands pass audio through");
+
+	std::vector<float> hiss = stereoSine(rate, rate / 2, 0.005f, 300.0f);
+	expect(hxminiaudio::effectSetGate(fx, -30.0f, -80.0f, 1.0f, 10.0f, 20.0f), "gate set");
+	hxminiaudio::effectApplyBuffer(fx, hiss.data(), rate / 2);
+	expect(windowPeak(hiss, rate / 4, rate / 4) < 0.0005f, "gate closes on quiet input");
+	std::vector<float> voice = stereoSine(rate, rate / 2, 0.5f, 300.0f);
+	hxminiaudio::effectApplyBuffer(fx, voice.data(), rate / 2);
+	expect(windowPeak(voice, rate / 4, rate / 4) > 0.45f, "gate opens on loud input");
+	hxminiaudio::effectSetGate(fx, 0, 0, 0, 0, 0);
+
+	for (int mode = 0; mode <= 4; mode++)
+	{
+		std::vector<float> dirty = stereoSine(rate, 2048, 0.8f, 200.0f);
+		hxminiaudio::effectSetDistortion(fx, mode, 0.8f, 1.0f);
+		hxminiaudio::effectApplyBuffer(fx, dirty.data(), 2048);
+		expect(finite(dirty) && peakOf(dirty) <= 1.2f && peakOf(dirty) > 0.2f, "distortion mode stays bounded");
+	}
+	hxminiaudio::effectSetDistortion(fx, 0, 0, 0);
+
+	std::vector<float> swirl = stereoSine(rate, rate / 2, 0.5f, 500.0f);
+	hxminiaudio::effectSetPhaser(fx, 0.5f, 0.8f, 0.5f, 1.0f);
+	hxminiaudio::effectSetAutoPan(fx, 2.0f, 1.0f);
+	hxminiaudio::effectApplyBuffer(fx, swirl.data(), rate / 2);
+	expect(finite(swirl) && peakOf(swirl) < 1.5f, "phaser and auto pan are stable");
+	float leftQuiet = 1.0f;
+	for (int window = 0; window < rate / 2 - 256; window += 256)
+	{
+		float peak = 0.0f;
+		for (int i = window; i < window + 256; i++) peak = std::fmax(peak, std::fabs(swirl[(size_t)i * 2]));
+		leftQuiet = std::fmin(leftQuiet, peak);
+	}
+	expect(leftQuiet < 0.1f, "auto pan moves the sound away from the left");
+	hxminiaudio::effectClear(fx);
+	hxminiaudio::groupRelease(fx);
+}
+
 static void testEffectsAndRender(int rate, const std::vector<unsigned char>& wav, const char* ogg)
 {
 	int fx = hxminiaudio::groupCreate(-1);
@@ -335,6 +432,7 @@ int main(int argc, char** argv)
 	hxminiaudio::soundRelease(tone);
 	hxminiaudio::soundRelease(noise);
 	testEffectsAndRender(rate, wav, argc > 1 ? argv[1] : NULL);
+	testMoreEffects(rate, wav);
 
 	hxminiaudio::engineShutdown();
 	expect(!hxminiaudio::recordActive(), "shutdown keeps recording stopped");

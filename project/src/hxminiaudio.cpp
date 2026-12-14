@@ -224,6 +224,407 @@ namespace
 		return output * 3.0f;
 	}
 
+	class Stretcher
+	{
+	public:
+		Stretcher(ma_uint32 channelCount, ma_uint32 sampleRate)
+		{
+			channels = channelCount < 1 ? 1 : channelCount;
+			rate = sampleRate < 8000 ? 8000 : sampleRate;
+			sequence = (int)(rate * 0.040);
+			seekWindow = (int)(rate * 0.015);
+			overlap = (int)(rate * 0.008);
+			if (overlap < 16) overlap = 16;
+			inputCapacity = (size_t)(rate * 2);
+			stretchedCapacity = (size_t)(rate * 4);
+			input.assign(inputCapacity * channels, 0.0f);
+			stretched.assign(stretchedCapacity * channels, 0.0f);
+			middle.assign((size_t)overlap * channels, 0.0f);
+			middleMono.assign((size_t)overlap, 0.0f);
+			factor = 1.0;
+			reset();
+		}
+
+		void reset()
+		{
+			inputStart = 0;
+			inputFrames = 0;
+			stretchedStart = 0;
+			stretchedFrames = 0;
+			skipFraction = 0.0;
+			position = 0.0;
+			first = true;
+			primed = false;
+			std::fill(middle.begin(), middle.end(), 0.0f);
+		}
+
+		void setFactor(double value)
+		{
+			factor = value < 0.25 ? 0.25 : (value > 4.0 ? 4.0 : value);
+		}
+
+		double getFactor() const
+		{
+			return factor;
+		}
+
+		double latencyFrames() const
+		{
+			return (double)inputFrames + ((double)stretchedFrames - position) / factor + overlap;
+		}
+
+		void process(const float* in, float* out, ma_uint32 count)
+		{
+			while (count > 1024)
+			{
+				processChunk(in, out, 1024);
+				in += (size_t)1024 * channels;
+				out += (size_t)1024 * channels;
+				count -= 1024;
+			}
+			processChunk(in, out, count);
+		}
+
+	private:
+		void processChunk(const float* in, float* out, ma_uint32 count)
+		{
+			push(in, count);
+			if (!primed)
+			{
+				size_t silence = (size_t)(sequence - overlap) + (size_t)std::ceil(factor * count) + 4;
+				appendSilence(silence);
+				primed = true;
+			}
+			stretch();
+			resample(out, count);
+		}
+
+		ma_uint32 channels;
+		ma_uint32 rate;
+		int sequence;
+		int seekWindow;
+		int overlap;
+		size_t inputCapacity;
+		size_t stretchedCapacity;
+		std::vector<float> input;
+		std::vector<float> stretched;
+		std::vector<float> middle;
+		std::vector<float> middleMono;
+		size_t inputStart;
+		size_t inputFrames;
+		size_t stretchedStart;
+		size_t stretchedFrames;
+		double skipFraction;
+		double position;
+		double factor;
+		bool first;
+		bool primed;
+
+		void compactInput()
+		{
+			if (inputStart == 0) return;
+			memmove(input.data(), input.data() + inputStart * channels, inputFrames * channels * sizeof(float));
+			inputStart = 0;
+		}
+
+		void compactStretched()
+		{
+			if (stretchedStart == 0) return;
+			memmove(stretched.data(), stretched.data() + stretchedStart * channels, stretchedFrames * channels * sizeof(float));
+			stretchedStart = 0;
+		}
+
+		void push(const float* in, ma_uint32 count)
+		{
+			if (inputStart + inputFrames + count > inputCapacity) compactInput();
+			size_t room = inputCapacity - inputStart - inputFrames;
+			size_t frames = count < room ? count : room;
+			memcpy(input.data() + (inputStart + inputFrames) * channels, in, frames * channels * sizeof(float));
+			inputFrames += frames;
+		}
+
+		float* appendStretched(size_t frames)
+		{
+			if (stretchedStart + stretchedFrames + frames > stretchedCapacity) compactStretched();
+			if (stretchedStart + stretchedFrames + frames > stretchedCapacity) return NULL;
+			float* target = stretched.data() + (stretchedStart + stretchedFrames) * channels;
+			stretchedFrames += frames;
+			return target;
+		}
+
+		void appendSilence(size_t frames)
+		{
+			float* target = appendStretched(frames);
+			if (target != NULL) memset(target, 0, frames * channels * sizeof(float));
+		}
+
+		float mono(const float* frame) const
+		{
+			float sum = 0.0f;
+			for (ma_uint32 c = 0; c < channels; c++) sum += frame[c];
+			return sum;
+		}
+
+		double correlate(const float* base, int offset) const
+		{
+			double cross = 0.0;
+			double energy = 1e-9;
+			const float* start = base + (size_t)offset * channels;
+			for (int i = 0; i < overlap; i += 2)
+			{
+				float value = mono(start + (size_t)i * channels);
+				cross += value * middleMono[i];
+				energy += value * value;
+			}
+			return cross / std::sqrt(energy);
+		}
+
+		int bestOffset(const float* base) const
+		{
+			int best = 0;
+			double bestScore = -1e30;
+			for (int offset = 0; offset < seekWindow; offset += 4)
+			{
+				double score = correlate(base, offset);
+				if (score > bestScore)
+				{
+					bestScore = score;
+					best = offset;
+				}
+			}
+			int from = best - 3 < 0 ? 0 : best - 3;
+			int to = best + 3 >= seekWindow ? seekWindow - 1 : best + 3;
+			for (int offset = from; offset <= to; offset++)
+			{
+				double score = correlate(base, offset);
+				if (score > bestScore)
+				{
+					bestScore = score;
+					best = offset;
+				}
+			}
+			return best;
+		}
+
+		void stretch()
+		{
+			double tempo = 1.0 / factor;
+			double nominal = tempo * (sequence - overlap);
+			int required = (int)std::ceil(nominal) + overlap;
+			if (required < sequence) required = sequence;
+			required += seekWindow;
+			while ((int)inputFrames >= required)
+			{
+				const float* base = input.data() + inputStart * channels;
+				int offset = 0;
+				if (first)
+				{
+					memcpy(middle.data(), base, (size_t)overlap * channels * sizeof(float));
+					first = false;
+				}
+				else offset = bestOffset(base);
+
+				size_t produced = (size_t)(sequence - overlap);
+				float* target = appendStretched(produced);
+				if (target == NULL) break;
+				const float* source = base + (size_t)offset * channels;
+				for (int i = 0; i < overlap; i++)
+				{
+					float t = (float)i / (float)overlap;
+					for (ma_uint32 c = 0; c < channels; c++)
+						target[(size_t)i * channels + c] = middle[(size_t)i * channels + c] * (1.0f - t) + source[(size_t)i * channels + c] * t;
+				}
+				size_t straight = (size_t)(sequence - 2 * overlap);
+				memcpy(target + (size_t)overlap * channels, source + (size_t)overlap * channels, straight * channels * sizeof(float));
+				memcpy(middle.data(), source + (size_t)(sequence - overlap) * channels, (size_t)overlap * channels * sizeof(float));
+				for (int i = 0; i < overlap; i++) middleMono[i] = mono(middle.data() + (size_t)i * channels);
+
+				skipFraction += nominal;
+				int skip = (int)skipFraction;
+				skipFraction -= skip;
+				if ((size_t)skip > inputFrames) skip = (int)inputFrames;
+				inputStart += skip;
+				inputFrames -= skip;
+			}
+		}
+
+		float sampleAt(size_t frame, ma_uint32 channel) const
+		{
+			if (frame >= stretchedFrames) frame = stretchedFrames == 0 ? 0 : stretchedFrames - 1;
+			return stretched[(stretchedStart + frame) * channels + channel];
+		}
+
+		void resample(float* out, ma_uint32 count)
+		{
+			ma_uint32 frame = 0;
+			for (; frame < count; frame++)
+			{
+				size_t index = (size_t)position;
+				if (index + 2 >= stretchedFrames) break;
+				float t = (float)(position - (double)index);
+				for (ma_uint32 c = 0; c < channels; c++)
+				{
+					float y0 = index > 0 ? sampleAt(index - 1, c) : sampleAt(index, c);
+					float y1 = sampleAt(index, c);
+					float y2 = sampleAt(index + 1, c);
+					float y3 = sampleAt(index + 2, c);
+					float c1 = 0.5f * (y2 - y0);
+					float c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+					float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+					out[(size_t)frame * channels + c] = ((c3 * t + c2) * t + c1) * t + y1;
+				}
+				position += factor;
+			}
+			if (frame < count) memset(out + (size_t)frame * channels, 0, (size_t)(count - frame) * channels * sizeof(float));
+			size_t consumed = (size_t)position;
+			if (consumed > 1) consumed -= 1;
+			else consumed = 0;
+			if (consumed > stretchedFrames) consumed = stretchedFrames;
+			stretchedStart += consumed;
+			stretchedFrames -= consumed;
+			position -= (double)consumed;
+		}
+	};
+
+	const int MAX_BANDS = 8;
+	const int FX_CHANNELS = 8;
+	const int PHASER_STAGES = 6;
+
+	struct Biquad
+	{
+		bool on;
+		int type;
+		float b0;
+		float b1;
+		float b2;
+		float a1;
+		float a2;
+		float z1[FX_CHANNELS];
+		float z2[FX_CHANNELS];
+	};
+
+	void biquadDesign(Biquad& filter, int type, double frequency, double gainDb, double q, double sampleRate)
+	{
+		double nyquist = sampleRate * 0.5;
+		if (frequency < 10.0) frequency = 10.0;
+		if (frequency > nyquist * 0.98) frequency = nyquist * 0.98;
+		if (q < 0.05) q = 0.05;
+		double a = std::pow(10.0, gainDb / 40.0);
+		double w0 = 2.0 * MA_PI_D * frequency / sampleRate;
+		double cosine = std::cos(w0);
+		double alpha = std::sin(w0) / (2.0 * q);
+		double root = 2.0 * std::sqrt(a) * alpha;
+		double b0 = 1.0, b1 = 0.0, b2 = 0.0, a0 = 1.0, a1 = 0.0, a2 = 0.0;
+		switch (type)
+		{
+			case 1:
+				b0 = a * ((a + 1) - (a - 1) * cosine + root);
+				b1 = 2 * a * ((a - 1) - (a + 1) * cosine);
+				b2 = a * ((a + 1) - (a - 1) * cosine - root);
+				a0 = (a + 1) + (a - 1) * cosine + root;
+				a1 = -2 * ((a - 1) + (a + 1) * cosine);
+				a2 = (a + 1) + (a - 1) * cosine - root;
+				break;
+			case 2:
+				b0 = a * ((a + 1) + (a - 1) * cosine + root);
+				b1 = -2 * a * ((a - 1) + (a + 1) * cosine);
+				b2 = a * ((a + 1) + (a - 1) * cosine - root);
+				a0 = (a + 1) - (a - 1) * cosine + root;
+				a1 = 2 * ((a - 1) - (a + 1) * cosine);
+				a2 = (a + 1) - (a - 1) * cosine - root;
+				break;
+			case 3:
+				b0 = (1 - cosine) * 0.5;
+				b1 = 1 - cosine;
+				b2 = (1 - cosine) * 0.5;
+				a0 = 1 + alpha;
+				a1 = -2 * cosine;
+				a2 = 1 - alpha;
+				break;
+			case 4:
+				b0 = (1 + cosine) * 0.5;
+				b1 = -(1 + cosine);
+				b2 = (1 + cosine) * 0.5;
+				a0 = 1 + alpha;
+				a1 = -2 * cosine;
+				a2 = 1 - alpha;
+				break;
+			case 5:
+				b0 = alpha;
+				b1 = 0;
+				b2 = -alpha;
+				a0 = 1 + alpha;
+				a1 = -2 * cosine;
+				a2 = 1 - alpha;
+				break;
+			case 6:
+				b0 = 1;
+				b1 = -2 * cosine;
+				b2 = 1;
+				a0 = 1 + alpha;
+				a1 = -2 * cosine;
+				a2 = 1 - alpha;
+				break;
+			default:
+				b0 = 1 + alpha * a;
+				b1 = -2 * cosine;
+				b2 = 1 - alpha * a;
+				a0 = 1 + alpha / a;
+				a1 = -2 * cosine;
+				a2 = 1 - alpha / a;
+				break;
+		}
+		filter.type = type;
+		filter.b0 = (float)(b0 / a0);
+		filter.b1 = (float)(b1 / a0);
+		filter.b2 = (float)(b2 / a0);
+		filter.a1 = (float)(a1 / a0);
+		filter.a2 = (float)(a2 / a0);
+	}
+
+	inline float biquadRun(Biquad& filter, int channel, float input)
+	{
+		float output = filter.b0 * input + filter.z1[channel];
+		filter.z1[channel] = filter.b1 * input - filter.a1 * output + filter.z2[channel];
+		filter.z2[channel] = filter.b2 * input - filter.a2 * output;
+		return output;
+	}
+
+	inline float distort(int mode, float value, float amount)
+	{
+		switch (mode)
+		{
+			case 1:
+			{
+				float limit = 1.0f - amount * 0.9f;
+				float clipped = value > limit ? limit : (value < -limit ? -limit : value);
+				return clipped / limit;
+			}
+			case 2:
+			{
+				float driven = value * (1.0f + amount * 7.0f);
+				float wrapped = fmodf(driven + 1.0f, 4.0f);
+				if (wrapped < 0.0f) wrapped += 4.0f;
+				return 1.0f - fabsf(wrapped - 2.0f);
+			}
+			case 3:
+			{
+				float driven = value * (1.0f + amount * 20.0f);
+				return driven >= 0.0f ? 1.0f - expf(-driven) : -(1.0f - expf(driven * 1.6f)) * 0.8f;
+			}
+			case 4:
+			{
+				float driven = value * (1.0f + amount * 6.0f) + 0.1f * amount;
+				return tanhf(driven) - tanhf(0.1f * amount);
+			}
+			default:
+			{
+				float drive = 1.0f + amount * 9.0f;
+				return tanhf(value * drive) / tanhf(drive);
+			}
+		}
+	}
+
 	struct EffectNode
 	{
 		ma_node_base base;
@@ -279,6 +680,34 @@ namespace
 		float tremoloDepth;
 		double tremoloPhase;
 		float width;
+		Biquad bands[MAX_BANDS];
+		bool bandsOn;
+		bool gateOn;
+		float gateThreshold;
+		float gateFloor;
+		float gateAttack;
+		float gateRelease;
+		ma_uint32 gateHold;
+		ma_uint32 gateHoldLeft;
+		float gateGain;
+		int distortMode;
+		float distortAmount;
+		float distortMix;
+		Stretcher* pitch;
+		float pitchFactor;
+		float panRate;
+		float panDepth;
+		double panPhase;
+		float phaserRate;
+		float phaserDepth;
+		float phaserFeedback;
+		float phaserMix;
+		float phaserBase;
+		double phaserPhase;
+		float phaserZ[FX_CHANNELS][PHASER_STAGES];
+		float phaserLast[FX_CHANNELS];
+		float phaserCoefficient;
+		ma_uint32 phaserCounter;
 		bool active;
 	};
 
@@ -316,6 +745,37 @@ namespace
 	{
 		ma_uint32 channels = self->channels;
 		ma_uint32 samples = count * channels;
+		ma_uint32 fxChannels = channels < (ma_uint32)FX_CHANNELS ? channels : (ma_uint32)FX_CHANNELS;
+
+		if (self->gateOn)
+		{
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * channels;
+				float peak = 0.0f;
+				for (ma_uint32 c = 0; c < channels; c++)
+				{
+					float value = fabsf(sample[c]);
+					if (value > peak) peak = value;
+				}
+				float target;
+				if (peak >= self->gateThreshold)
+				{
+					self->gateHoldLeft = self->gateHold;
+					target = 1.0f;
+				}
+				else if (self->gateHoldLeft > 0)
+				{
+					self->gateHoldLeft--;
+					target = 1.0f;
+				}
+				else target = self->gateFloor;
+				float coefficient = target > self->gateGain ? self->gateAttack : self->gateRelease;
+				self->gateGain = coefficient * self->gateGain + (1.0f - coefficient) * target;
+				for (ma_uint32 c = 0; c < channels; c++)
+					sample[c] *= self->gateGain;
+			}
+		}
 
 		if (self->hpfOn && self->hpfReady) ma_hpf_process_pcm_frames(&self->hpf, output, output, count);
 		if (self->lpfOn && self->lpfReady) ma_lpf_process_pcm_frames(&self->lpf, output, output, count);
@@ -325,6 +785,21 @@ namespace
 			ma_loshelf2_process_pcm_frames(&self->eqLow, output, output, count);
 			ma_peak2_process_pcm_frames(&self->eqMid, output, output, count);
 			ma_hishelf2_process_pcm_frames(&self->eqHigh, output, output, count);
+		}
+
+		if (self->bandsOn)
+		{
+			for (int band = 0; band < MAX_BANDS; band++)
+			{
+				Biquad& filter = self->bands[band];
+				if (!filter.on) continue;
+				for (ma_uint32 frame = 0; frame < count; frame++)
+				{
+					float* sample = output + (size_t)frame * channels;
+					for (ma_uint32 c = 0; c < fxChannels; c++)
+						sample[c] = biquadRun(filter, (int)c, sample[c]);
+				}
+			}
 		}
 
 		if (self->compOn)
@@ -359,6 +834,18 @@ namespace
 				output[i] = tanhf(output[i] * amount) * normal;
 		}
 
+		if (self->distortAmount > 0.0f && self->distortMix > 0.0f)
+		{
+			int mode = self->distortMode;
+			float amount = self->distortAmount;
+			float mix = self->distortMix;
+			for (ma_uint32 i = 0; i < samples; i++)
+			{
+				float dry = output[i];
+				output[i] = dry + (distort(mode, dry, amount) - dry) * mix;
+			}
+		}
+
 		if (self->crushStep > 0.0f || self->crushRate > 1)
 		{
 			ma_uint32 heldChannels = channels < 8 ? channels : 8;
@@ -380,6 +867,9 @@ namespace
 				if (self->crushCounter >= (self->crushRate > 1 ? self->crushRate : 1)) self->crushCounter = 0;
 			}
 		}
+
+		if (self->pitch != NULL && self->pitchFactor != 1.0f)
+			self->pitch->process(output, output, count);
 
 		if (self->chorus != NULL && self->chorusMix > 0.0f && self->chorusFrames > 1)
 		{
@@ -423,6 +913,55 @@ namespace
 					sample[c] *= gain;
 				self->tremoloPhase += step;
 				if (self->tremoloPhase > 2.0 * MA_PI_D) self->tremoloPhase -= 2.0 * MA_PI_D;
+			}
+		}
+
+		if (self->phaserMix > 0.0f && self->phaserRate > 0.0f)
+		{
+			double step = 2.0 * MA_PI_D * self->phaserRate / (double)self->sampleRate;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				if (self->phaserCounter == 0)
+				{
+					float sweep = 0.5f + 0.5f * (float)sin(self->phaserPhase);
+					float frequency = self->phaserBase * powf(2.0f, sweep * self->phaserDepth * 5.0f);
+					float limit = (float)self->sampleRate * 0.45f;
+					if (frequency > limit) frequency = limit;
+					float t = tanf((float)MA_PI_D * frequency / (float)self->sampleRate);
+					self->phaserCoefficient = (t - 1.0f) / (t + 1.0f);
+				}
+				self->phaserCounter = (self->phaserCounter + 1) & 15;
+				self->phaserPhase += step;
+				if (self->phaserPhase > 2.0 * MA_PI_D) self->phaserPhase -= 2.0 * MA_PI_D;
+				float a = self->phaserCoefficient;
+				float* sample = output + (size_t)frame * channels;
+				for (ma_uint32 c = 0; c < fxChannels; c++)
+				{
+					float value = sample[c] + self->phaserLast[c] * self->phaserFeedback;
+					for (int stage = 0; stage < PHASER_STAGES; stage++)
+					{
+						float filtered = a * value + self->phaserZ[c][stage];
+						self->phaserZ[c][stage] = value - a * filtered;
+						value = filtered;
+					}
+					self->phaserLast[c] = value;
+					sample[c] = sample[c] * (1.0f - self->phaserMix * 0.5f) + value * self->phaserMix * 0.5f;
+				}
+			}
+		}
+
+		if (self->panDepth > 0.0f && self->panRate > 0.0f && channels == 2)
+		{
+			double step = 2.0 * MA_PI_D * self->panRate / (double)self->sampleRate;
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float position = (float)sin(self->panPhase) * self->panDepth;
+				float angle = (position + 1.0f) * 0.25f * (float)MA_PI_D;
+				float* sample = output + (size_t)frame * 2;
+				sample[0] *= cosf(angle) * 1.41421356f;
+				sample[1] *= sinf(angle) * 1.41421356f;
+				self->panPhase += step;
+				if (self->panPhase > 2.0 * MA_PI_D) self->panPhase -= 2.0 * MA_PI_D;
 			}
 		}
 
@@ -722,6 +1261,34 @@ namespace
 		effects->tremoloDepth = 0.0f;
 		effects->tremoloPhase = 0.0;
 		effects->width = 1.0f;
+		memset(effects->bands, 0, sizeof(effects->bands));
+		effects->bandsOn = false;
+		effects->gateOn = false;
+		effects->gateThreshold = 0.0f;
+		effects->gateFloor = 0.0f;
+		effects->gateAttack = 0.0f;
+		effects->gateRelease = 0.0f;
+		effects->gateHold = 0;
+		effects->gateHoldLeft = 0;
+		effects->gateGain = 1.0f;
+		effects->distortMode = 0;
+		effects->distortAmount = 0.0f;
+		effects->distortMix = 0.0f;
+		effects->pitch = NULL;
+		effects->pitchFactor = 1.0f;
+		effects->panRate = 0.0f;
+		effects->panDepth = 0.0f;
+		effects->panPhase = 0.0;
+		effects->phaserRate = 0.0f;
+		effects->phaserDepth = 0.0f;
+		effects->phaserFeedback = 0.0f;
+		effects->phaserMix = 0.0f;
+		effects->phaserBase = 200.0f;
+		effects->phaserPhase = 0.0;
+		memset(effects->phaserZ, 0, sizeof(effects->phaserZ));
+		memset(effects->phaserLast, 0, sizeof(effects->phaserLast));
+		effects->phaserCoefficient = 0.0f;
+		effects->phaserCounter = 0;
 		effects->active = false;
 		if (ma_node_init(ma_engine_get_node_graph(&engine), &config, NULL, effects) != MA_SUCCESS) return false;
 		ma_node_attach_output_bus(effects, 0, output, 0);
@@ -759,6 +1326,8 @@ namespace
 		effects->eqOn = false;
 		destroyReverb(effects->reverb);
 		effects->reverb = NULL;
+		delete effects->pitch;
+		effects->pitch = NULL;
 		effects->lpfReady = false;
 		effects->hpfReady = false;
 		effects->active = false;
@@ -1705,7 +2274,135 @@ namespace hxminiaudio
 		effectSetChorus(groupId, 0, 0, 0, 0, 0);
 		effectSetTremolo(groupId, 0, 0);
 		effectSetWidth(groupId, 1);
+		effectClearBands(groupId);
+		effectSetGate(groupId, 0, 0, 0, 0, 0);
+		effectSetDistortion(groupId, 0, 0, 0);
+		effectSetPitchShift(groupId, 0);
+		effectSetAutoPan(groupId, 0, 0);
+		effectSetPhaser(groupId, 0, 0, 0, 0);
 	}
+
+	bool effectSetBand(int groupId, int index, int type, double frequency, float gainDb, float q)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL || index < 0 || index >= MAX_BANDS) return false;
+		lockEffects(effects);
+		Biquad& filter = effects->bands[index];
+		bool wasOn = filter.on;
+		bool on = type >= 0 && type <= 6 && !(type <= 2 && gainDb == 0.0f);
+		if (on)
+		{
+			if (!wasOn || filter.type != type)
+			{
+				memset(filter.z1, 0, sizeof(filter.z1));
+				memset(filter.z2, 0, sizeof(filter.z2));
+			}
+			biquadDesign(filter, type, frequency, gainDb, q, (double)effects->sampleRate);
+		}
+		filter.on = on;
+		bool any = false;
+		for (int i = 0; i < MAX_BANDS; i++) any = any || effects->bands[i].on;
+		effects->bandsOn = any;
+		unlockEffects(effects);
+		return true;
+	}
+
+	void effectClearBands(int groupId)
+	{
+		for (int i = 0; i < MAX_BANDS; i++) effectSetBand(groupId, i, -1, 0, 0, 1);
+	}
+
+	bool effectSetGate(int groupId, float thresholdDb, float rangeDb, float attackMilliseconds, float holdMilliseconds, float releaseMilliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		lockEffects(effects);
+		effects->gateOn = thresholdDb < 0.0f;
+		effects->gateThreshold = decibelsToGain(thresholdDb);
+		effects->gateFloor = rangeDb <= -120.0f ? 0.0f : decibelsToGain(rangeDb > 0.0f ? 0.0f : rangeDb);
+		effects->gateAttack = timeCoefficient(attackMilliseconds, effects->sampleRate);
+		effects->gateRelease = timeCoefficient(releaseMilliseconds, effects->sampleRate);
+		effects->gateHold = (ma_uint32)(holdMilliseconds > 0.0f ? holdMilliseconds * 0.001f * effects->sampleRate : 0);
+		effects->gateHoldLeft = 0;
+		effects->gateGain = 1.0f;
+		unlockEffects(effects);
+		return true;
+	}
+
+	void effectSetDistortion(int groupId, int mode, float amount, float mix)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		effects->distortMode = mode < 0 ? 0 : (mode > 4 ? 4 : mode);
+		effects->distortAmount = amount < 0.0f ? 0.0f : (amount > 1.0f ? 1.0f : amount);
+		effects->distortMix = mix < 0.0f ? 0.0f : (mix > 1.0f ? 1.0f : mix);
+		unlockEffects(effects);
+	}
+
+	bool effectSetPitchShift(int groupId, float semitones)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		if (semitones < -24.0f) semitones = -24.0f;
+		if (semitones > 24.0f) semitones = 24.0f;
+		float factor = powf(2.0f, semitones / 12.0f);
+		bool on = fabsf(semitones) > 0.001f;
+		Stretcher* created = NULL;
+		if (on && effects->pitch == NULL) created = new Stretcher(effects->channels, effects->sampleRate);
+		lockEffects(effects);
+		Stretcher* old = NULL;
+		if (!on)
+		{
+			old = effects->pitch;
+			effects->pitch = NULL;
+			effects->pitchFactor = 1.0f;
+		}
+		else
+		{
+			if (created != NULL) effects->pitch = created;
+			effects->pitch->setFactor(factor);
+			effects->pitchFactor = factor;
+		}
+		unlockEffects(effects);
+		delete old;
+		return true;
+	}
+
+	void effectSetAutoPan(int groupId, float rateHz, float depth)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		effects->panRate = rateHz < 0.0f ? 0.0f : (rateHz > 20.0f ? 20.0f : rateHz);
+		effects->panDepth = depth < 0.0f ? 0.0f : (depth > 1.0f ? 1.0f : depth);
+		unlockEffects(effects);
+	}
+
+	void effectSetPhaser(int groupId, float rateHz, float depth, float feedback, float mix)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		if (effects->phaserMix <= 0.0f && mix > 0.0f)
+		{
+			memset(effects->phaserZ, 0, sizeof(effects->phaserZ));
+			memset(effects->phaserLast, 0, sizeof(effects->phaserLast));
+			effects->phaserCounter = 0;
+		}
+		effects->phaserRate = rateHz < 0.0f ? 0.0f : (rateHz > 10.0f ? 10.0f : rateHz);
+		effects->phaserDepth = depth < 0.0f ? 0.0f : (depth > 1.0f ? 1.0f : depth);
+		effects->phaserFeedback = feedback < -0.9f ? -0.9f : (feedback > 0.9f ? 0.9f : feedback);
+		effects->phaserMix = mix < 0.0f ? 0.0f : (mix > 1.0f ? 1.0f : mix);
+		unlockEffects(effects);
+	}
+
 
 	bool effectSetCompressor(int groupId, float thresholdDb, float ratio, float attackMilliseconds, float releaseMilliseconds, float makeupDb, float kneeDb)
 	{

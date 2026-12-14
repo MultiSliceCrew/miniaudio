@@ -132,5 +132,12 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::fileConvert') static function fileConvert(inPath:cpp.ConstCharStar, outPath:cpp.ConstCharStar, sampleRate:Int, channels:Int):Float;
 	@:native('::hxminiaudio::fileReverse') static function fileReverse(inPath:cpp.ConstCharStar, outPath:cpp.ConstCharStar):Float;
 	@:native('::hxminiaudio::fileTrim') static function fileTrim(inPath:cpp.ConstCharStar, outPath:cpp.ConstCharStar, start:Float, end:Float, fadeIn:Float, fadeOut:Float):Float;
+	@:native('::hxminiaudio::effectSetBand') static function effectSetBand(group:Int, index:Int, type:Int, frequency:Float, gainDb:cpp.Float32, q:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectClearBands') static function effectClearBands(group:Int):Void;
+	@:native('::hxminiaudio::effectSetGate') static function effectSetGate(group:Int, thresholdDb:cpp.Float32, rangeDb:cpp.Float32, attack:cpp.Float32, hold:cpp.Float32, release:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectSetDistortion') static function effectSetDistortion(group:Int, mode:Int, amount:cpp.Float32, mix:cpp.Float32):Void;
+	@:native('::hxminiaudio::effectSetPitchShift') static function effectSetPitchShift(group:Int, semitones:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectSetAutoPan') static function effectSetAutoPan(group:Int, rate:cpp.Float32, depth:cpp.Float32):Void;
+	@:native('::hxminiaudio::effectSetPhaser') static function effectSetPhaser(group:Int, rate:cpp.Float32, depth:cpp.Float32, feedback:cpp.Float32, mix:cpp.Float32):Void;
 }
 #end

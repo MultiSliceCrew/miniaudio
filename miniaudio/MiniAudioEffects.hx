@@ -28,6 +28,24 @@ class MiniAudioEffects
 	public var tremoloDepth(default, null):Float = 0;
 	public var width(default, set):Float = 1;
 	public var reduction(get, never):Float;
+	public var bandCount(get, never):Int;
+	public var gateThreshold(default, null):Float = 0;
+	public var distortion(default, null):MiniAudioDistortion = SOFT;
+	public var distortionAmount(default, null):Float = 0;
+	public var distortionMix(default, null):Float = 0;
+
+	/**
+	 * Moves the tone up or down in semitones without changing the speed, from `-24` to `24`. Adds about 60 ms of delay while it's on.
+	 */
+	public var pitchShift(default, set):Float = 0;
+
+	public var autoPanRate(default, null):Float = 0;
+	public var autoPanDepth(default, null):Float = 0;
+	public var phaserMix(default, null):Float = 0;
+
+	var bands:Array<Bool> = [for (i in 0...MAX_BANDS) false];
+
+	public static inline var MAX_BANDS:Int = 8;
 
 	@:allow(miniaudio.MiniAudio)
 	@:allow(miniaudio.MiniAudioGroup)
@@ -201,6 +219,145 @@ class MiniAudioEffects
 		setTremolo(0, 0);
 	}
 
+	/**
+	 * Sets one band of the parametric equalizer, from `0` to `7`. Bands run after the three band equalizer.
+	 *
+	 * @param gainDb Boost or cut for `PEAK`, `LOW_SHELF` and `HIGH_SHELF`. Those turn off at `0`.
+	 * @param q How narrow the band is. `0.707` is a gentle curve, higher is narrower.
+	 */
+	public function setBand(index:Int, type:MiniAudioFilter, frequency:Float, gainDb:Float = 0, q:Float = 0.707):Bool
+	{
+		if (index < 0 || index >= MAX_BANDS) return false;
+		var on:Bool = !((type == PEAK || type == LOW_SHELF || type == HIGH_SHELF) && gainDb == 0);
+		bands[index] = on;
+		#if cpp
+		return MiniAudioNative.effectSetBand(target, index, type, frequency, gainDb, q);
+		#else
+		return false;
+		#end
+	}
+
+	public function clearBand(index:Int):Bool
+	{
+		if (index < 0 || index >= MAX_BANDS) return false;
+		bands[index] = false;
+		#if cpp
+		return MiniAudioNative.effectSetBand(target, index, -1, 0, 0, 1);
+		#else
+		return false;
+		#end
+	}
+
+	public function clearBands():Void
+	{
+		for (i in 0...MAX_BANDS)
+			bands[i] = false;
+		#if cpp
+		MiniAudioNative.effectClearBands(target);
+		#end
+	}
+
+	/**
+	 * Mutes the sound while it's quieter than the threshold, to cut hiss and room noise from a microphone or vocals.
+	 *
+	 * @param rangeDb How much the gate lowers the sound when closed. `-80` or lower silences it.
+	 * @param holdMilliseconds How long the gate stays open after the sound drops.
+	 */
+	public function setGate(thresholdDb:Float = -40, rangeDb:Float = -80, attackMilliseconds:Float = 2, holdMilliseconds:Float = 50, releaseMilliseconds:Float = 120):Bool
+	{
+		gateThreshold = thresholdDb > 0 ? 0 : thresholdDb;
+		#if cpp
+		return MiniAudioNative.effectSetGate(target, gateThreshold, rangeDb, attackMilliseconds, holdMilliseconds, releaseMilliseconds);
+		#else
+		return false;
+		#end
+	}
+
+	public inline function clearGate():Void
+	{
+		setGate(0, 0, 0, 0, 0);
+	}
+
+	/**
+	 * Distorts the sound. `SOFT` is like `drive`, `HARD` clips, `FOLD` folds the wave back, `FUZZ` is asymmetric and buzzy, `TUBE` is warm.
+	 *
+	 * @param amount From `0` to `1`.
+	 * @param mix How much of the distorted sound is heard, from `0` to `1`.
+	 */
+	public function setDistortion(mode:MiniAudioDistortion, amount:Float = 0.5, mix:Float = 1):Void
+	{
+		distortion = mode;
+		distortionAmount = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
+		distortionMix = mix < 0 ? 0 : (mix > 1 ? 1 : mix);
+		#if cpp
+		MiniAudioNative.effectSetDistortion(target, mode, distortionAmount, distortionMix);
+		#end
+	}
+
+	public inline function clearDistortion():Void
+	{
+		setDistortion(SOFT, 0, 0);
+	}
+
+	/**
+	 * Moves the sound from left to right and back.
+	 */
+	public function setAutoPan(rateHz:Float = 0.5, depth:Float = 1):Void
+	{
+		autoPanRate = rateHz < 0 ? 0 : rateHz;
+		autoPanDepth = depth < 0 ? 0 : (depth > 1 ? 1 : depth);
+		#if cpp
+		MiniAudioNative.effectSetAutoPan(target, autoPanRate, autoPanDepth);
+		#end
+	}
+
+	public inline function clearAutoPan():Void
+	{
+		setAutoPan(0, 0);
+	}
+
+	/**
+	 * A six stage phaser that sweeps notches through the sound.
+	 */
+	public function setPhaser(rateHz:Float = 0.4, depth:Float = 0.7, feedback:Float = 0.5, mix:Float = 0.6):Void
+	{
+		phaserMix = mix < 0 ? 0 : (mix > 1 ? 1 : mix);
+		#if cpp
+		MiniAudioNative.effectSetPhaser(target, rateHz, depth, feedback, phaserMix);
+		#end
+	}
+
+	public inline function clearPhaser():Void
+	{
+		setPhaser(0, 0, 0, 0);
+	}
+
+	/**
+	 * Cuts the lows and highs and boosts the middle, like an old telephone.
+	 */
+	public function telephone(amount:Float = 1):Void
+	{
+		var clamped:Float = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
+		if (clamped <= 0)
+		{
+			clearBand(6);
+			clearBand(7);
+			clearDistortion();
+			return;
+		}
+		setBand(6, BAND_PASS, 1500, 0, 0.5 + clamped);
+		setBand(7, PEAK, 1800, 6 * clamped, 1.2);
+		setDistortion(HARD, 0.3 * clamped, 0.5);
+	}
+
+	/**
+	 * A higher, faster sounding voice without changing the speed.
+	 */
+	public inline function chipmunk(semitones:Float = 7):Void
+	{
+		pitchShift = semitones;
+	}
+
 	public function master(loudness:Float = 1):Void
 	{
 		var amount:Float = loudness < 0 ? 0 : (loudness > 1 ? 1 : loudness);
@@ -241,6 +398,16 @@ class MiniAudioEffects
 		tremoloRate = 0;
 		tremoloDepth = 0;
 		@:bypassAccessor width = 1;
+		for (i in 0...MAX_BANDS)
+			bands[i] = false;
+		gateThreshold = 0;
+		distortion = SOFT;
+		distortionAmount = 0;
+		distortionMix = 0;
+		@:bypassAccessor pitchShift = 0;
+		autoPanRate = 0;
+		autoPanDepth = 0;
+		phaserMix = 0;
 		#if cpp
 		MiniAudioNative.effectClear(target);
 		#end
@@ -306,5 +473,22 @@ class MiniAudioEffects
 		MiniAudioNative.effectSetDrive(target, drive);
 		#end
 		return drive;
+	}
+
+	function set_pitchShift(value:Float):Float
+	{
+		pitchShift = value < -24 ? -24 : (value > 24 ? 24 : value);
+		#if cpp
+		MiniAudioNative.effectSetPitchShift(target, pitchShift);
+		#end
+		return pitchShift;
+	}
+
+	function get_bandCount():Int
+	{
+		var count:Int = 0;
+		for (on in bands)
+			if (on) count++;
+		return count;
 	}
 }
