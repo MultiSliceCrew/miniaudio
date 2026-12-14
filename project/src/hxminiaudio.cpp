@@ -3927,6 +3927,21 @@ namespace hxminiaudio
 	}
 }
 
+namespace
+{
+	ma_uint64 safeStartFrame(double delayMilliseconds)
+	{
+		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		ma_uint64 period = 0;
+		ma_device* current = ma_engine_get_device(&engine);
+		if (current != NULL) period = current->playback.internalPeriodSizeInFrames;
+		ma_uint64 minimum = period * 2 > 256 ? period * 2 : 256;
+		ma_uint64 delay = (ma_uint64)(delayMilliseconds > 0 ? delayMilliseconds * rate / 1000.0 : 0);
+		if (delay < minimum) delay = minimum;
+		return ma_engine_get_time_in_pcm_frames(&engine) + delay;
+	}
+}
+
 namespace hxminiaudio
 {
 	void soundSetSpeed(int id, float speed, bool keepPitch)
@@ -3971,5 +3986,55 @@ namespace hxminiaudio
 		if (sound == NULL || sound->stretch == NULL || sound->stretch->bypassed) return 0.0;
 		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
 		return rate > 0 ? sound->stretch->latency.load(std::memory_order_relaxed) * 1000.0 / rate : 0.0;
+	}
+
+	double soundsPlayTogether(const int* ids, int count, double fromMilliseconds, double delayMilliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!engineActive || ids == NULL || count <= 0) return -1;
+		ma_uint64 frame = safeStartFrame(delayMilliseconds);
+		for (int i = 0; i < count; i++)
+		{
+			Sound* sound = findSound(ids[i]);
+			if (sound == NULL) continue;
+			if (fromMilliseconds >= 0) soundSeek(ids[i], fromMilliseconds);
+			ma_sound_reset_stop_time_and_fade(&sound->sound);
+			ma_sound_set_start_time_in_pcm_frames(&sound->sound, frame);
+			resetStretch(sound);
+			ma_sound_start(&sound->sound);
+		}
+		return (double)frame * 1000.0 / ma_engine_get_sample_rate(&engine);
+	}
+
+	double soundsStopTogether(const int* ids, int count, double delayMilliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!engineActive || ids == NULL || count <= 0) return -1;
+		ma_uint64 frame = safeStartFrame(delayMilliseconds);
+		for (int i = 0; i < count; i++)
+		{
+			Sound* sound = findSound(ids[i]);
+			if (sound != NULL) ma_sound_set_stop_time_in_pcm_frames(&sound->sound, frame);
+		}
+		return (double)frame * 1000.0 / ma_engine_get_sample_rate(&engine);
+	}
+
+	double soundsDrift(const int* ids, int count)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (ids == NULL || count < 2) return 0;
+		double low = 1e300;
+		double high = -1e300;
+		for (int i = 0; i < count; i++)
+		{
+			Sound* sound = findSound(ids[i]);
+			if (sound == NULL || ma_sound_at_end(&sound->sound)) continue;
+			ma_uint64 cursor = 0;
+			if (ma_sound_get_cursor_in_pcm_frames(&sound->sound, &cursor) != MA_SUCCESS) continue;
+			double time = (double)cursor * 1000.0 / soundRate(sound);
+			if (time < low) low = time;
+			if (time > high) high = time;
+		}
+		return high >= low ? high - low : 0;
 	}
 }

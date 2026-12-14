@@ -207,6 +207,30 @@ static void testSpeed(int rate, const std::vector<unsigned char>& wav)
 	hxminiaudio::soundRelease(song);
 }
 
+static void testStems(int rate, const std::vector<unsigned char>& wav)
+{
+	int stems[2];
+	stems[0] = hxminiaudio::soundLoadMemoryDecoded(wav.data(), (int)wav.size(), -1);
+	stems[1] = hxminiaudio::soundLoadMemoryDecoded(wav.data(), (int)wav.size(), -1);
+	hxminiaudio::soundSetLooping(stems[0], true);
+	hxminiaudio::soundSetLooping(stems[1], true);
+	double startAt = hxminiaudio::soundsPlayTogether(stems, 2, 20.0, 0.0);
+	expect(startAt >= hxminiaudio::engineTime(), "stems start in the future");
+	wait(150);
+	expect(hxminiaudio::soundIsPlaying(stems[0]) && hxminiaudio::soundIsPlaying(stems[1]), "stems play");
+	expect(hxminiaudio::soundsDrift(stems, 2) < 0.5, "stems stay sample locked");
+	double stopAt = hxminiaudio::soundsStopTogether(stems, 2, 0.0);
+	expect(stopAt > 0, "stems stop scheduled");
+	wait(100);
+	expect(!hxminiaudio::soundIsPlaying(stems[0]) && !hxminiaudio::soundIsPlaying(stems[1]), "stems stop");
+	expect(std::fabs(hxminiaudio::soundGetTime(stems[0]) - hxminiaudio::soundGetTime(stems[1])) < 0.5, "stems pause on the same frame");
+	hxminiaudio::soundsPlayTogether(stems, 2, 50.0, 0.0);
+	wait(60);
+	expect(hxminiaudio::soundsDrift(stems, 2) < 0.5, "stems seek together");
+	hxminiaudio::soundRelease(stems[0]);
+	hxminiaudio::soundRelease(stems[1]);
+}
+
 static void testEffectsAndRender(int rate, const std::vector<unsigned char>& wav, const char* ogg)
 {
 	int fx = hxminiaudio::groupCreate(-1);
@@ -454,6 +478,7 @@ int main(int argc, char** argv)
 	testEffectsAndRender(rate, wav, argc > 1 ? argv[1] : NULL);
 	testMoreEffects(rate, wav);
 	testSpeed(rate, wav);
+	testStems(rate, wav);
 
 	hxminiaudio::engineShutdown();
 	expect(!hxminiaudio::recordActive(), "shutdown keeps recording stopped");

@@ -161,4 +161,7 @@ namespace hxminiaudio
 	void soundSetPitchShift(int id, float semitones);
 	float soundGetPitchShift(int id);
 	double soundGetStretchLatency(int id);
+	double soundsPlayTogether(const int* ids, int count, double fromMilliseconds, double delayMilliseconds);
+	double soundsStopTogether(const int* ids, int count, double delayMilliseconds);
+	double soundsDrift(const int* ids, int count);
 }

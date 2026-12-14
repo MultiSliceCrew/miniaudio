@@ -144,5 +144,8 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::soundSetPitchShift') static function soundSetPitchShift(id:Int, semitones:cpp.Float32):Void;
 	@:native('::hxminiaudio::soundGetPitchShift') static function soundGetPitchShift(id:Int):cpp.Float32;
 	@:native('::hxminiaudio::soundGetStretchLatency') static function soundGetStretchLatency(id:Int):Float;
+	@:native('::hxminiaudio::soundsPlayTogether') static function soundsPlayTogether(ids:cpp.RawConstPointer<Int>, count:Int, from:Float, delay:Float):Float;
+	@:native('::hxminiaudio::soundsStopTogether') static function soundsStopTogether(ids:cpp.RawConstPointer<Int>, count:Int, delay:Float):Float;
+	@:native('::hxminiaudio::soundsDrift') static function soundsDrift(ids:cpp.RawConstPointer<Int>, count:Int):Float;
 }
 #end
