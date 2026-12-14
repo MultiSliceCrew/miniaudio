@@ -187,6 +187,26 @@ static void testMoreEffects(int rate, const std::vector<unsigned char>& wav)
 	hxminiaudio::groupRelease(fx);
 }
 
+static void testSpeed(int rate, const std::vector<unsigned char>& wav)
+{
+	int song = hxminiaudio::soundLoadMemoryDecoded(wav.data(), (int)wav.size(), -1);
+	hxminiaudio::soundSetLooping(song, true);
+	hxminiaudio::soundSetSpeed(song, 1.5f, true);
+	expect(std::fabs(hxminiaudio::soundGetSpeed(song) - 1.5f) < 1e-4f, "speed stored");
+	hxminiaudio::soundSetPitch(song, 1.0f);
+	expect(hxminiaudio::soundPlay(song), "stretched sound plays");
+	wait(300);
+	expect(hxminiaudio::soundGetStretchLatency(song) > 10.0, "stretch reports latency");
+	expect(hxminiaudio::enginePeak() > 0.01f, "stretched sound is audible");
+	hxminiaudio::soundSetPitchShift(song, 5.0f);
+	expect(std::fabs(hxminiaudio::soundGetPitchShift(song) - 5.0f) < 0.01f, "pitch shift stored");
+	hxminiaudio::soundSetSpeed(song, 1.0f, true);
+	hxminiaudio::soundSetPitchShift(song, 0.0f);
+	wait(50);
+	expect(hxminiaudio::soundGetStretchLatency(song) == 0.0, "normal speed bypasses the stretcher");
+	hxminiaudio::soundRelease(song);
+}
+
 static void testEffectsAndRender(int rate, const std::vector<unsigned char>& wav, const char* ogg)
 {
 	int fx = hxminiaudio::groupCreate(-1);
@@ -433,6 +453,7 @@ int main(int argc, char** argv)
 	hxminiaudio::soundRelease(noise);
 	testEffectsAndRender(rate, wav, argc > 1 ? argv[1] : NULL);
 	testMoreEffects(rate, wav);
+	testSpeed(rate, wav);
 
 	hxminiaudio::engineShutdown();
 	expect(!hxminiaudio::recordActive(), "shutdown keeps recording stopped");

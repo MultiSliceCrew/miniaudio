@@ -139,5 +139,10 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::effectSetPitchShift') static function effectSetPitchShift(group:Int, semitones:cpp.Float32):Bool;
 	@:native('::hxminiaudio::effectSetAutoPan') static function effectSetAutoPan(group:Int, rate:cpp.Float32, depth:cpp.Float32):Void;
 	@:native('::hxminiaudio::effectSetPhaser') static function effectSetPhaser(group:Int, rate:cpp.Float32, depth:cpp.Float32, feedback:cpp.Float32, mix:cpp.Float32):Void;
+	@:native('::hxminiaudio::soundSetSpeed') static function soundSetSpeed(id:Int, speed:cpp.Float32, keepPitch:Bool):Void;
+	@:native('::hxminiaudio::soundGetSpeed') static function soundGetSpeed(id:Int):cpp.Float32;
+	@:native('::hxminiaudio::soundSetPitchShift') static function soundSetPitchShift(id:Int, semitones:cpp.Float32):Void;
+	@:native('::hxminiaudio::soundGetPitchShift') static function soundGetPitchShift(id:Int):cpp.Float32;
+	@:native('::hxminiaudio::soundGetStretchLatency') static function soundGetStretchLatency(id:Int):Float;
 }
 #end

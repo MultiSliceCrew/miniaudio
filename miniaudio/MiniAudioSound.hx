@@ -37,6 +37,26 @@ class MiniAudioSound
 
 	public var doppler(default, set):Float = 1;
 
+	/**
+	 * Playback speed, from `0.25` to `4`. With `preservePitch` the tone stays the same.
+	 */
+	public var speed(default, set):Float = 1;
+
+	/**
+	 * Whether changing `speed` keeps the tone (time stretching) instead of making it higher or lower.
+	 */
+	public var preservePitch(default, set):Bool = true;
+
+	/**
+	 * Moves the tone up or down in semitones without changing the speed, from `-24` to `24`.
+	 */
+	public var pitchShift(default, set):Float = 0;
+
+	/**
+	 * How far behind the sound you hear is while time stretching or pitch shifting, in milliseconds. `time` already accounts for it.
+	 */
+	public var stretchLatency(get, never):Float;
+
 	public var cueCount(get, never):Int;
 	public var progress(get, never):Float;
 	public var remaining(get, never):Float;
@@ -627,6 +647,42 @@ class MiniAudioSound
 		MiniAudioNative.soundSetRelative(id, value);
 		#end
 		return value;
+	}
+
+	function set_speed(value:Float):Float
+	{
+		speed = value < 0.25 ? 0.25 : (value > 4 ? 4 : value);
+		#if cpp
+		if (valid) MiniAudioNative.soundSetSpeed(id, speed, preservePitch);
+		#end
+		return speed;
+	}
+
+	function set_preservePitch(value:Bool):Bool
+	{
+		preservePitch = value;
+		#if cpp
+		if (valid) MiniAudioNative.soundSetSpeed(id, speed, preservePitch);
+		#end
+		return value;
+	}
+
+	function set_pitchShift(value:Float):Float
+	{
+		pitchShift = value < -24 ? -24 : (value > 24 ? 24 : value);
+		#if cpp
+		if (valid) MiniAudioNative.soundSetPitchShift(id, pitchShift);
+		#end
+		return pitchShift;
+	}
+
+	function get_stretchLatency():Float
+	{
+		#if cpp
+		return valid ? MiniAudioNative.soundGetStretchLatency(id) : 0;
+		#else
+		return 0;
+		#end
 	}
 
 	function set_doppler(value:Float):Float

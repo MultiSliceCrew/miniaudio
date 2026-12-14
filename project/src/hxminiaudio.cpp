@@ -1059,6 +1059,42 @@ namespace
 
 	ma_node_vtable effectVTable = {effectProcess, NULL, 1, 1, 0};
 
+	struct StretchNode
+	{
+		ma_node_base base;
+		Stretcher* stretcher;
+		std::atomic<double> factor;
+		std::atomic<bool> resetRequested;
+		std::atomic<double> latency;
+		bool bypassed;
+	};
+
+	void stretchProcess(ma_node* node, const float** framesIn, ma_uint32* frameCountIn, float** framesOut, ma_uint32* frameCountOut)
+	{
+		StretchNode* self = (StretchNode*)node;
+		ma_uint32 channels = ma_node_get_output_channels(node, 0);
+		ma_uint32 count = *frameCountIn < *frameCountOut ? *frameCountIn : *frameCountOut;
+		*frameCountIn = count;
+		*frameCountOut = count;
+		double factor = self->factor.load(std::memory_order_relaxed);
+		bool reset = self->resetRequested.exchange(false, std::memory_order_acq_rel);
+		if (fabs(factor - 1.0) < 1e-4)
+		{
+			memcpy(framesOut[0], framesIn[0], (size_t)count * channels * sizeof(float));
+			if (!self->bypassed) self->stretcher->reset();
+			self->bypassed = true;
+			self->latency.store(0.0, std::memory_order_relaxed);
+			return;
+		}
+		if (reset || self->bypassed) self->stretcher->reset();
+		self->bypassed = false;
+		self->stretcher->setFactor(factor);
+		self->stretcher->process(framesIn[0], framesOut[0], count);
+		self->latency.store(self->stretcher->latencyFrames(), std::memory_order_relaxed);
+	}
+
+	ma_node_vtable stretchVTable = {stretchProcess, NULL, 1, 1, 0};
+
 	struct Group
 	{
 		ma_sound_group group;
@@ -1075,6 +1111,11 @@ namespace
 		ma_waveform waveform;
 		ma_noise noise;
 		MeterNode meter;
+		StretchNode* stretch;
+		float userPitch;
+		float speed;
+		float shift;
+		bool keepPitch;
 		unsigned char* memory;
 		size_t memorySize;
 		float* pcm;
@@ -1363,10 +1404,24 @@ namespace
 		ma_node_attach_output_bus(&sound->sound, 0, sound->hasMeter ? (ma_node*)&sound->meter : output, 0);
 	}
 
+	ma_node* soundTail(Sound* sound)
+	{
+		if (sound->hasMeter) return (ma_node*)&sound->meter;
+		if (sound->stretch != NULL) return (ma_node*)sound->stretch;
+		return (ma_node*)&sound->sound;
+	}
+
 	void destroySound(Sound* sound)
 	{
 		if (sound == NULL) return;
 		ma_sound_uninit(&sound->sound);
+		if (sound->stretch != NULL)
+		{
+			ma_node_uninit(sound->stretch, NULL);
+			delete sound->stretch->stretcher;
+			delete sound->stretch;
+			sound->stretch = NULL;
+		}
 		if (sound->hasMeter) ma_node_uninit(&sound->meter, NULL);
 		if (sound->hasDecoder) ma_decoder_uninit(&sound->decoder);
 		if (sound->hasBufferRef) ma_audio_buffer_ref_uninit(&sound->bufferRef);
@@ -1380,6 +1435,11 @@ namespace
 	Sound* newSound()
 	{
 		Sound* sound = new Sound();
+		sound->stretch = NULL;
+		sound->userPitch = 1.0f;
+		sound->speed = 1.0f;
+		sound->shift = 1.0f;
+		sound->keepPitch = true;
 		sound->memory = NULL;
 		sound->memorySize = 0;
 		sound->pcm = NULL;
@@ -1397,6 +1457,55 @@ namespace
 		sound->generation = 0;
 		sound->group = -1;
 		return sound;
+	}
+
+	bool ensureStretch(Sound* sound)
+	{
+		if (sound->stretch != NULL) return true;
+		StretchNode* node = new StretchNode();
+		ma_uint32 channels = ma_engine_get_channels(&engine);
+		node->stretcher = new Stretcher(channels, ma_engine_get_sample_rate(&engine));
+		node->factor.store(1.0);
+		node->resetRequested.store(true);
+		node->latency.store(0.0);
+		node->bypassed = true;
+		ma_node_config config = ma_node_config_init();
+		config.vtable = &stretchVTable;
+		config.pInputChannels = &channels;
+		config.pOutputChannels = &channels;
+		if (ma_node_init(ma_engine_get_node_graph(&engine), &config, NULL, node) != MA_SUCCESS)
+		{
+			delete node->stretcher;
+			delete node;
+			return false;
+		}
+		ma_node* next = sound->hasMeter ? (ma_node*)&sound->meter : outputFor(sound->group);
+		ma_node_attach_output_bus(node, 0, next, 0);
+		sound->stretch = node;
+		ma_node_attach_output_bus(&sound->sound, 0, node, 0);
+		return true;
+	}
+
+	void applyRate(Sound* sound)
+	{
+		ma_sound_set_pitch(&sound->sound, sound->userPitch * sound->speed);
+		double factor = (sound->keepPitch ? 1.0 / sound->speed : 1.0) * sound->shift;
+		if (fabs(factor - 1.0) >= 1e-4 && !ensureStretch(sound)) return;
+		if (sound->stretch != NULL) sound->stretch->factor.store(factor, std::memory_order_relaxed);
+	}
+
+	void resetStretch(Sound* sound)
+	{
+		if (sound->stretch != NULL) sound->stretch->resetRequested.store(true, std::memory_order_release);
+	}
+
+	double stretchLagFrames(Sound* sound, ma_uint32 sourceRate)
+	{
+		if (sound->stretch == NULL || sound->stretch->bypassed) return 0.0;
+		double lag = sound->stretch->latency.load(std::memory_order_relaxed);
+		ma_uint32 engineRate = ma_engine_get_sample_rate(&engine);
+		if (engineRate == 0) return 0.0;
+		return lag * sound->userPitch * sound->speed * (double)sourceRate / (double)engineRate;
 	}
 
 	double wallMilliseconds()
@@ -1826,8 +1935,7 @@ namespace hxminiaudio
 		{
 			Sound* sound = sounds[i];
 			if (sound == NULL || sound->group != id) continue;
-			if (sound->hasMeter) ma_node_attach_output_bus(&sound->meter, 0, fallback, 0);
-			else ma_node_attach_output_bus(&sound->sound, 0, fallback, 0);
+			ma_node_attach_output_bus(soundTail(sound), 0, fallback, 0);
 			sound->group = -1;
 		}
 		for (size_t i = 0; i < groups.size(); i++)
@@ -2751,6 +2859,7 @@ namespace hxminiaudio
 		if (sound == NULL) return false;
 		ma_sound_reset_stop_time_and_fade(&sound->sound);
 		ma_sound_set_start_time_in_pcm_frames(&sound->sound, 0);
+		if (!ma_sound_is_playing(&sound->sound)) resetStretch(sound);
 		return ma_sound_start(&sound->sound) == MA_SUCCESS;
 	}
 
@@ -2763,6 +2872,7 @@ namespace hxminiaudio
 		ma_uint64 delay = (ma_uint64)(delayMilliseconds > 0 ? delayMilliseconds * rate / 1000.0 : 0);
 		ma_sound_reset_stop_time_and_fade(&sound->sound);
 		ma_sound_set_start_time_in_pcm_frames(&sound->sound, ma_engine_get_time_in_pcm_frames(&engine) + delay);
+		if (!ma_sound_is_playing(&sound->sound)) resetStretch(sound);
 		return ma_sound_start(&sound->sound) == MA_SUCCESS;
 	}
 
@@ -2828,7 +2938,7 @@ namespace hxminiaudio
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		Sound* sound = findSound(id);
-		return sound != NULL ? ma_sound_get_pitch(&sound->sound) : 1.0f;
+		return sound != NULL ? sound->userPitch : 1.0f;
 	}
 
 	bool soundSetLoopPoints(int id, double startMilliseconds, double endMilliseconds)
@@ -2850,7 +2960,9 @@ namespace hxminiaudio
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		Sound* sound = findSound(id);
-		if (sound != NULL) ma_sound_set_pitch(&sound->sound, pitch > 0 ? pitch : 0.0001f);
+		if (sound == NULL) return;
+		sound->userPitch = pitch > 0 ? pitch : 0.0001f;
+		applyRate(sound);
 	}
 
 	void soundSetLooping(int id, bool looping)
@@ -2883,6 +2995,7 @@ namespace hxminiaudio
 		ma_uint64 length = 0;
 		if (ma_sound_get_length_in_pcm_frames(&sound->sound, &length) == MA_SUCCESS && length > 0 && frame > length) frame = length;
 		ma_sound_seek_to_pcm_frame(&sound->sound, frame);
+		resetStretch(sound);
 	}
 
 	double soundGetTime(int id)
@@ -2892,7 +3005,14 @@ namespace hxminiaudio
 		if (sound == NULL) return 0;
 		ma_uint64 cursor = 0;
 		if (ma_sound_get_cursor_in_pcm_frames(&sound->sound, &cursor) != MA_SUCCESS) return 0;
-		return (double)cursor * 1000.0 / soundRate(sound);
+		ma_uint32 rate = soundRate(sound);
+		double position = (double)cursor;
+		if (ma_sound_is_playing(&sound->sound))
+		{
+			position -= stretchLagFrames(sound, rate);
+			if (position < 0) position = 0;
+		}
+		return position * 1000.0 / rate;
 	}
 
 	double soundGetLength(int id)
@@ -3565,6 +3685,7 @@ namespace hxminiaudio
 		ma_uint64 frame = (ma_uint64)(engineMilliseconds > 0 ? engineMilliseconds * rate / 1000.0 : 0);
 		ma_sound_reset_stop_time_and_fade(&sound->sound);
 		ma_sound_set_start_time_in_pcm_frames(&sound->sound, frame);
+		if (!ma_sound_is_playing(&sound->sound)) resetStretch(sound);
 		return ma_sound_start(&sound->sound) == MA_SUCCESS;
 	}
 
@@ -3803,5 +3924,52 @@ namespace hxminiaudio
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		if (!captureDeviceActive || captureDevice.capture.internalSampleRate == 0) return 0;
 		return (double)capturedFrames.load() * 1000.0 / captureDevice.sampleRate;
+	}
+}
+
+namespace hxminiaudio
+{
+	void soundSetSpeed(int id, float speed, bool keepPitch)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL) return;
+		sound->speed = speed < 0.25f ? 0.25f : (speed > 4.0f ? 4.0f : speed);
+		sound->keepPitch = keepPitch;
+		applyRate(sound);
+	}
+
+	float soundGetSpeed(int id)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		return sound != NULL ? sound->speed : 1.0f;
+	}
+
+	void soundSetPitchShift(int id, float semitones)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL) return;
+		if (semitones < -24.0f) semitones = -24.0f;
+		if (semitones > 24.0f) semitones = 24.0f;
+		sound->shift = powf(2.0f, semitones / 12.0f);
+		applyRate(sound);
+	}
+
+	float soundGetPitchShift(int id)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		return sound != NULL ? 12.0f * log2f(sound->shift) : 0.0f;
+	}
+
+	double soundGetStretchLatency(int id)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL || sound->stretch == NULL || sound->stretch->bypassed) return 0.0;
+		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		return rate > 0 ? sound->stretch->latency.load(std::memory_order_relaxed) * 1000.0 / rate : 0.0;
 	}
 }

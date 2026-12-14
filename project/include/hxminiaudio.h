@@ -156,4 +156,9 @@ namespace hxminiaudio
 	double fileConvert(const char* inPath, const char* outPath, int sampleRate, int channels);
 	double fileReverse(const char* inPath, const char* outPath);
 	double fileTrim(const char* inPath, const char* outPath, double startMilliseconds, double endMilliseconds, double fadeInMilliseconds, double fadeOutMilliseconds);
+	void soundSetSpeed(int id, float speed, bool keepPitch);
+	float soundGetSpeed(int id);
+	void soundSetPitchShift(int id, float semitones);
+	float soundGetPitchShift(int id);
+	double soundGetStretchLatency(int id);
 }
