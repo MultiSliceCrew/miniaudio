@@ -1,6 +1,11 @@
 Changelog
 =========
 
+Unreleased
+----------
+
+- Fixed the Windows build: the bundled stb_vorbis left macros named `L`, `C`, `R` and others defined, which broke the Windows SDK headers that miniaudio includes after it.
+
 1.11.0
 ------
 

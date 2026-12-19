@@ -17,6 +17,17 @@ namespace hxminiaudio_vorbis
 #include "stb_vorbis.c"
 }
 using namespace hxminiaudio_vorbis;
+#undef L
+#undef C
+#undef R
+#undef CHECK
+#undef DECODE
+#undef DECODE_RAW
+#undef DECODE_VQ
+#undef EOP
+#undef USE_MEMORY
+#undef TRUE
+#undef FALSE
 #define MINIAUDIO_IMPLEMENTATION
 #define MA_API static
 #define ma_atomic_global_lock hxminiaudio_ma_atomic_global_lock
