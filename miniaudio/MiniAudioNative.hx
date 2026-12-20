@@ -179,6 +179,27 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::engineMemoryBytes') static function engineMemoryBytes():Float;
 	@:native('::hxminiaudio::soundMemoryBytes') static function soundMemoryBytes(id:Int):Float;
 	@:native('::hxminiaudio::soundIsStreamed') static function soundIsStreamed(id:Int):Bool;
+	@:native('::hxminiaudio::effectSetGraphicBand') static function effectSetGraphicBand(group:Int, index:Int, gainDb:cpp.Float32):Bool;
+	@:native('::hxminiaudio::graphicFrequency') static function graphicFrequency(index:Int):Float;
+	@:native('::hxminiaudio::effectSetLookaheadLimiter') static function effectSetLookaheadLimiter(group:Int, ceilingDb:cpp.Float32, lookahead:cpp.Float32, release:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectLookaheadLatency') static function effectLookaheadLatency(group:Int):Float;
+	@:native('::hxminiaudio::effectSetConvolution') static function effectSetConvolution(group:Int, data:cpp.RawConstPointer<cpp.UInt8>, size:Int, wet:cpp.Float32, dry:cpp.Float32, maxSeconds:Float):Bool;
+	@:native('::hxminiaudio::effectSetConvolutionRoom') static function effectSetConvolutionRoom(group:Int, seconds:Float, damping:cpp.Float32, wet:cpp.Float32, dry:cpp.Float32, seed:Int):Bool;
+	@:native('::hxminiaudio::effectSetConvolutionMix') static function effectSetConvolutionMix(group:Int, wet:cpp.Float32, dry:cpp.Float32):Bool;
+	@:native('::hxminiaudio::effectConvolutionLength') static function effectConvolutionLength(group:Int):Float;
+	@:native('::hxminiaudio::musicLoudness') static function musicLoudness(path:cpp.ConstCharStar, out:cpp.RawPointer<Float>):Int;
+	@:native('::hxminiaudio::musicNormalize') static function musicNormalize(inPath:cpp.ConstCharStar, outPath:cpp.ConstCharStar, targetLufs:Float, truePeakDb:Float):Float;
+	@:native('::hxminiaudio::musicSilence') static function musicSilence(path:cpp.ConstCharStar, thresholdDb:cpp.Float32, out:cpp.RawPointer<Float>):Int;
+	@:native('::hxminiaudio::musicKey') static function musicKey(path:cpp.ConstCharStar, out:cpp.RawPointer<Float>):Int;
+	@:native('::hxminiaudio::musicTempo') static function musicTempo(path:cpp.ConstCharStar, minBpm:Float, maxBpm:Float, out:cpp.RawPointer<Float>):Int;
+	@:native('::hxminiaudio::engineInterrupted') static function engineInterrupted():Bool;
+	@:native('::hxminiaudio::engineInterruptions') static function engineInterruptions():Int;
+	@:native('::hxminiaudio::engineSetRouteLatency') static function engineSetRouteLatency(milliseconds:Float):Void;
+	@:native('::hxminiaudio::engineRouteLatency') static function engineRouteLatency():Float;
+	@:native('::hxminiaudio::platformRoute') static function platformRoute(name:cpp.RawPointer<cpp.Char>, capacity:Int):Int;
+	@:native('::hxminiaudio::platformOutputLatency') static function platformOutputLatency():Float;
+	@:native('::hxminiaudio::platformVolume') static function platformVolume():Float;
+	@:native('::hxminiaudio::platformRespectSilentSwitch') static function platformRespectSilentSwitch(respect:Bool):Bool;
 	@:native('::hxminiaudio::soundPlayingIds') static function soundPlayingIds(out:cpp.RawPointer<Int>, capacity:Int):Int;
 }
 #end

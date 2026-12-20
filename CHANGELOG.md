@@ -1,6 +1,16 @@
 Changelog
 =========
 
+1.13.0
+------
+
+- Convolution reverb on groups and the master output: `setConvolution` loads an impulse response (a recording of a real room, hall or spring) and `setConvolutionRoom` generates one, with `setConvolutionMix` and `convolutionLength`. It uses uniform partitioned FFT convolution with 256 frame blocks and doesn't allocate on the audio thread; a 2 second response costs about 5% of one desktop core.
+- Ten band graphic equalizer from 31 Hz to 16 kHz with `setGraphicBand` and `setGraphicEq`.
+- Lookahead limiter with `setLookaheadLimiter`: it turns the volume down before a peak arrives instead of clipping it, at the cost of `lookaheadLatency` milliseconds.
+- `MiniAudioMusic`: EBU R128 loudness (integrated, loudness range, short-term, momentary, sample and true peak), loudness normalization with a true peak ceiling, key detection with Camelot codes, tempo and first beat detection accurate to about 0.1 BPM, silence detection and silence trimming, each with an async version.
+- `MiniAudioSystem`: output route (speaker, headphones, Bluetooth, USB, HDMI), route name and system latency on iOS, media volume, silent mode on Android, the iOS silent switch, interruptions that pause and resume playing sounds, and `compensateRoute` to take the route latency out of `MiniAudio.outputTime`.
+- `MiniAudioEffects.clear()` also turns off the graphic equalizer, the lookahead limiter and the convolution reverb.
+
 1.12.0
 ------
 

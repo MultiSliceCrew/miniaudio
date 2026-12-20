@@ -43,6 +43,9 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - Backend order and exclusive output streams for lower latency.
 - `MiniAudioDebug` with audio thread load, overruns, late callbacks, voices and memory.
 - `MiniAudioFormat` detection from file headers and `MiniAudioArchive` for sounds inside zip files.
+- Convolution reverb from impulse responses or a generated room, a ten band graphic equalizer and a lookahead limiter.
+- `MiniAudioMusic`: EBU R128 loudness and normalization, key (with Camelot codes), tempo with the first beat, and silence trimming.
+- `MiniAudioSystem`: output route, system latency, volume, silent mode, interruptions and route latency compensation on phones.
 
 ## Platforms
 

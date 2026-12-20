@@ -46,6 +46,17 @@ class MiniAudioEffects
 	var bands:Array<Bool> = [for (i in 0...MAX_BANDS) false];
 
 	public static inline var MAX_BANDS:Int = 8;
+	public static inline var GRAPHIC_BANDS:Int = 10;
+
+	/**
+	 * Gains in dB of the ten band graphic equalizer, from 31 Hz to 16 kHz.
+	 */
+	public var graphicEq(default, null):Array<Float> = [for (_ in 0...10) 0.0];
+
+	public var lookaheadOn(default, null):Bool = false;
+	public var convolutionOn(default, null):Bool = false;
+	public var convolutionWet(default, null):Float = 0;
+	public var convolutionDry(default, null):Float = 1;
 
 	@:allow(miniaudio.MiniAudio)
 	@:allow(miniaudio.MiniAudioGroup)
@@ -408,8 +419,151 @@ class MiniAudioEffects
 		autoPanRate = 0;
 		autoPanDepth = 0;
 		phaserMix = 0;
+		for (i in 0...GRAPHIC_BANDS)
+			graphicEq[i] = 0;
+		lookaheadOn = false;
+		convolutionOn = false;
+		convolutionWet = 0;
+		convolutionDry = 1;
 		#if cpp
 		MiniAudioNative.effectClear(target);
+		for (i in 0...GRAPHIC_BANDS)
+			MiniAudioNative.effectSetGraphicBand(target, i, 0);
+		MiniAudioNative.effectSetLookaheadLimiter(target, 0, 0, 0);
+		MiniAudioNative.effectSetConvolution(target, null, 0, 0, 1, 0);
+		#end
+	}
+
+	/**
+	 * The centre frequency of a graphic equalizer band.
+	 */
+	public static function graphicFrequency(index:Int):Float
+	{
+		return index >= 0 && index < GRAPHIC_BANDS ? 31.25 * Math.pow(2, index) : 0;
+	}
+
+	/**
+	 * Sets one band of the ten band graphic equalizer (31 Hz, 62 Hz, 125 Hz ... 16 kHz) in dB.
+	 */
+	public function setGraphicBand(index:Int, gainDb:Float):Bool
+	{
+		if (index < 0 || index >= GRAPHIC_BANDS) return false;
+		graphicEq[index] = gainDb;
+		#if cpp
+		return MiniAudioNative.effectSetGraphicBand(target, index, gainDb);
+		#else
+		return false;
+		#end
+	}
+
+	/**
+	 * Sets all ten graphic equalizer bands at once.
+	 */
+	public function setGraphicEq(gainsDb:Array<Float>):Bool
+	{
+		var ok:Bool = true;
+		for (i in 0...GRAPHIC_BANDS)
+			ok = setGraphicBand(i, gainsDb != null && i < gainsDb.length ? gainsDb[i] : 0) && ok;
+		return ok;
+	}
+
+	/**
+	 * A limiter that looks `lookaheadMilliseconds` ahead, so it turns the volume down before a peak arrives
+	 * instead of clipping it. The output is delayed by the lookahead. `lookaheadMilliseconds` 0 turns it off.
+	 */
+	public function setLookaheadLimiter(ceilingDb:Float = -1, lookaheadMilliseconds:Float = 5, releaseMilliseconds:Float = 120):Bool
+	{
+		lookaheadOn = lookaheadMilliseconds > 0 && releaseMilliseconds > 0;
+		#if cpp
+		return MiniAudioNative.effectSetLookaheadLimiter(target, ceilingDb, lookaheadMilliseconds, releaseMilliseconds);
+		#else
+		return false;
+		#end
+	}
+
+	/**
+	 * The delay the lookahead limiter adds, in milliseconds.
+	 */
+	public var lookaheadLatency(get, never):Float;
+
+	function get_lookaheadLatency():Float
+	{
+		#if cpp
+		return MiniAudioNative.effectLookaheadLatency(target);
+		#else
+		return 0;
+		#end
+	}
+
+	/**
+	 * Convolution reverb from an impulse response file (WAV, FLAC, MP3 or OGG): a recording of a real room,
+	 * hall or spring. The response is cut at `maxSeconds`. `wet` 0 turns it off.
+	 */
+	public function setConvolution(impulse:haxe.io.Bytes, wet:Float = 0.35, dry:Float = 1, maxSeconds:Float = 2):Bool
+	{
+		#if cpp
+		var ok:Bool = impulse != null && impulse.length > 0 && wet > 0
+			? MiniAudioNative.effectSetConvolution(target, cpp.Pointer.arrayElem(impulse.getData(), 0).constRaw, impulse.length, wet, dry, maxSeconds)
+			: MiniAudioNative.effectSetConvolution(target, null, 0, 0, 1, 0);
+		convolutionOn = ok && impulse != null && wet > 0;
+		convolutionWet = convolutionOn ? wet : 0;
+		convolutionDry = convolutionOn ? dry : 1;
+		return ok;
+		#else
+		return false;
+		#end
+	}
+
+	/**
+	 * Convolution reverb with a generated room of `seconds` length. `damping` from 0 to 1 darkens the tail.
+	 */
+	public function setConvolutionRoom(seconds:Float = 1.6, damping:Float = 0.5, wet:Float = 0.3, dry:Float = 1, seed:Int = 1):Bool
+	{
+		#if cpp
+		var ok:Bool = MiniAudioNative.effectSetConvolutionRoom(target, seconds, damping, wet, dry, seed);
+		convolutionOn = ok && seconds > 0 && wet > 0;
+		convolutionWet = convolutionOn ? wet : 0;
+		convolutionDry = convolutionOn ? dry : 1;
+		return ok;
+		#else
+		return false;
+		#end
+	}
+
+	/**
+	 * Changes the mix of the loaded convolution reverb without loading it again.
+	 */
+	public function setConvolutionMix(wet:Float, dry:Float = 1):Bool
+	{
+		#if cpp
+		var ok:Bool = MiniAudioNative.effectSetConvolutionMix(target, wet, dry);
+		if (ok)
+		{
+			convolutionWet = wet;
+			convolutionDry = dry;
+		}
+		return ok;
+		#else
+		return false;
+		#end
+	}
+
+	public function clearConvolution():Bool
+	{
+		return setConvolution(null, 0);
+	}
+
+	/**
+	 * Length in milliseconds of the loaded impulse response.
+	 */
+	public var convolutionLength(get, never):Float;
+
+	function get_convolutionLength():Float
+	{
+		#if cpp
+		return MiniAudioNative.effectConvolutionLength(target);
+		#else
+		return 0;
 		#end
 	}
 

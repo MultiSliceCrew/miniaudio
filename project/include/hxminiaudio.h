@@ -200,4 +200,28 @@ namespace hxminiaudio
 	double soundMemoryBytes(int id);
 	bool soundIsStreamed(int id);
 	int soundPlayingIds(int* out, int capacity);
+
+	bool effectSetGraphicBand(int groupId, int index, float gainDb);
+	double graphicFrequency(int index);
+	bool effectSetLookaheadLimiter(int groupId, float ceilingDb, float lookaheadMilliseconds, float releaseMilliseconds);
+	double effectLookaheadLatency(int groupId);
+	bool effectSetConvolution(int groupId, const unsigned char* data, int size, float wet, float dry, double maxSeconds);
+	bool effectSetConvolutionRoom(int groupId, double seconds, float damping, float wet, float dry, int seed);
+	bool effectSetConvolutionMix(int groupId, float wet, float dry);
+	double effectConvolutionLength(int groupId);
+
+	int musicLoudness(const char* path, double* out);
+	double musicNormalize(const char* inPath, const char* outPath, double targetLufs, double truePeakDb);
+	int musicSilence(const char* path, float thresholdDb, double* out);
+	int musicKey(const char* path, double* out);
+	int musicTempo(const char* path, double minBpm, double maxBpm, double* out);
+
+	bool engineInterrupted();
+	int engineInterruptions();
+	void engineSetRouteLatency(double milliseconds);
+	double engineRouteLatency();
+	int platformRoute(char* name, int capacity);
+	double platformOutputLatency();
+	double platformVolume();
+	bool platformRespectSilentSwitch(bool respect);
 }
