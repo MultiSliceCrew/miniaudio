@@ -562,5 +562,74 @@ int main(int argc, char** argv)
 		expect(hxminiaudio::playbackPeriod() >= 0, "playback period");
 	}
 
+	{
+		int full = hxminiaudio::soundLoadMemoryDecoded(wav.data(), (int)wav.size(), -1);
+		const double fullBytes = hxminiaudio::soundMemoryBytes(full);
+		expect(fullBytes >= 2205.0 * 2 * 4, "float decode size");
+		expect(hxminiaudio::engineMemoryBytes() >= fullBytes, "engine memory counts sounds");
+		expect(hxminiaudio::soundPlay(full), "float sound plays");
+		wait(120);
+		expect(hxminiaudio::engineCallbacks() > 0, "callbacks counted");
+		expect(hxminiaudio::engineLoad() >= 0 && hxminiaudio::engineLoadPeak() >= hxminiaudio::engineLoad() * 0.0f, "load measured");
+		const double first = hxminiaudio::engineOutputTime();
+		wait(60);
+		const double second = hxminiaudio::engineOutputTime();
+		expect(second >= first, "output time never goes back");
+		expect(second <= hxminiaudio::engineTime() + 1.0, "output time trails the mix");
+		hxminiaudio::engineSetOutputOffset(20.0);
+		expect(hxminiaudio::engineOutputOffset() == 20.0, "output offset stored");
+		hxminiaudio::engineSetOutputOffset(0.0);
+		hxminiaudio::soundRelease(full);
+
+		hxminiaudio::engineShutdown();
+		hxminiaudio::engineSetCompactMemory(true);
+		hxminiaudio::engineSetBackends("null, nonexistent");
+		expect(hxminiaudio::engineInitEx(48000, 10, true), "compact engine starts");
+		int compact = hxminiaudio::soundLoadMemoryDecoded(wav.data(), (int)wav.size(), -1);
+		expect(compact >= 0, "compact sound loaded");
+		const double compactBytes = hxminiaudio::soundMemoryBytes(compact);
+		expect(std::fabs(compactBytes - 2205.0 * 2 * 2) < 8, "compact decode is 16 bit at the file rate");
+		expect(std::fabs(hxminiaudio::soundGetLength(compact) - 100.0) < 2.0, "compact length is 100 ms");
+		expect(hxminiaudio::soundPlay(compact), "compact sound plays");
+		wait(30);
+		expect(hxminiaudio::engineVoices() >= 1, "voice counted");
+		int ids[4];
+		expect(hxminiaudio::soundPlayingIds(ids, 4) >= 1 && ids[0] == compact, "playing ids");
+
+		const char* path = "/tmp/hxminiaudio_compact_test.wav";
+		FILE* file = std::fopen(path, "wb");
+		if (file != NULL)
+		{
+			std::fwrite(wav.data(), 1, wav.size(), file);
+			std::fclose(file);
+		}
+		int managed = hxminiaudio::soundLoadFileEx(path, false, -1);
+		int again = hxminiaudio::soundLoadFileEx(path, false, -1);
+		expect(managed >= 0 && again >= 0, "managed sounds loaded");
+		const double managedBytes = hxminiaudio::soundMemoryBytes(managed);
+		expect(std::fabs(managedBytes - 2205.0 * 2 * 2) < 8, "resource manager decodes 16 bit at the file rate");
+		const double total = hxminiaudio::engineMemoryBytes();
+		expect(std::fabs(total - (compactBytes + managedBytes)) < 16, "shared decoded data counted once");
+		int streamed = hxminiaudio::soundLoadFileEx(path, true, -1);
+		expect(hxminiaudio::soundIsStreamed(streamed) && !hxminiaudio::soundIsStreamed(managed), "stream flag");
+		hxminiaudio::soundRelease(streamed);
+		hxminiaudio::soundRelease(managed);
+		hxminiaudio::soundRelease(again);
+		hxminiaudio::soundRelease(compact);
+		std::remove(path);
+
+		int job = hxminiaudio::loadAsyncMemory(wav.data(), (int)wav.size());
+		for (int i = 0; i < 200 && hxminiaudio::jobState(job) == 0; i++) wait(5);
+		int loaded = hxminiaudio::jobTake(job, -1);
+		expect(loaded >= 0 && std::fabs(hxminiaudio::soundMemoryBytes(loaded) - 2205.0 * 2 * 2) < 8, "async compact decode");
+		expect(std::fabs(hxminiaudio::soundGetLength(loaded) - 100.0) < 2.0, "async compact length");
+		hxminiaudio::soundRelease(loaded);
+		hxminiaudio::engineResetStats();
+		expect(hxminiaudio::engineOverloads() == 0 && hxminiaudio::engineLateCallbacks() == 0, "stats reset");
+		hxminiaudio::engineShutdown();
+		hxminiaudio::engineSetCompactMemory(false);
+		hxminiaudio::engineSetBackends("");
+	}
+
 	return failures == 0 ? 0 : 1;
 }

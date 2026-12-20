@@ -38,6 +38,11 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - Raw PCM sounds from `Bytes`, `MiniAudioStream` push streams for audio generated or received at runtime, and `MiniAudioLoad` for decoding big files on a background thread.
 - An eight band parametric equalizer (peak, shelves, low and high pass, band pass, notch), a noise gate, five distortion modes, a pitch shifter, auto pan and a phaser, plus `telephone()` and `chipmunk()` presets.
 - `MiniAudioRender`, offline mixing of files with offsets, volume and pan into a WAV, through a group's effects and with peak normalization, plus convert, reverse and trim with fades, all with async versions.
+- Compact memory: 16 bit decoding at the file's own sample rate, streaming above a file size and memory used per sound and in total.
+- A smoothed `outputTime` of what is being heard, with a calibration offset, and `heardTime` per sound.
+- Backend order and exclusive output streams for lower latency.
+- `MiniAudioDebug` with audio thread load, overruns, late callbacks, voices and memory.
+- `MiniAudioFormat` detection from file headers and `MiniAudioArchive` for sounds inside zip files.
 
 ## Platforms
 

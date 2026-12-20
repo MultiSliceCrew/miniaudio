@@ -160,5 +160,25 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::jobState') static function jobState(id:Int):Int;
 	@:native('::hxminiaudio::jobTake') static function jobTake(id:Int, group:Int):Int;
 	@:native('::hxminiaudio::jobCancel') static function jobCancel(id:Int):Void;
+	@:native('::hxminiaudio::engineSetCompactMemory') static function engineSetCompactMemory(enabled:Bool):Void;
+	@:native('::hxminiaudio::engineCompactMemory') static function engineCompactMemory():Bool;
+	@:native('::hxminiaudio::engineSetBackends') static function engineSetBackends(names:cpp.ConstCharStar):Void;
+	@:native('::hxminiaudio::engineSetExclusive') static function engineSetExclusive(enabled:Bool):Void;
+	@:native('::hxminiaudio::engineExclusive') static function engineExclusive():Bool;
+	@:native('::hxminiaudio::engineSetOutputOffset') static function engineSetOutputOffset(milliseconds:Float):Void;
+	@:native('::hxminiaudio::engineOutputOffset') static function engineOutputOffset():Float;
+	@:native('::hxminiaudio::engineOutputTime') static function engineOutputTime():Float;
+	@:native('::hxminiaudio::engineLoad') static function engineLoad():cpp.Float32;
+	@:native('::hxminiaudio::engineLoadPeak') static function engineLoadPeak():cpp.Float32;
+	@:native('::hxminiaudio::engineLongestCallback') static function engineLongestCallback():Float;
+	@:native('::hxminiaudio::engineCallbacks') static function engineCallbacks():Int;
+	@:native('::hxminiaudio::engineOverloads') static function engineOverloads():Int;
+	@:native('::hxminiaudio::engineLateCallbacks') static function engineLateCallbacks():Int;
+	@:native('::hxminiaudio::engineResetStats') static function engineResetStats():Void;
+	@:native('::hxminiaudio::engineVoices') static function engineVoices():Int;
+	@:native('::hxminiaudio::engineMemoryBytes') static function engineMemoryBytes():Float;
+	@:native('::hxminiaudio::soundMemoryBytes') static function soundMemoryBytes(id:Int):Float;
+	@:native('::hxminiaudio::soundIsStreamed') static function soundIsStreamed(id:Int):Bool;
+	@:native('::hxminiaudio::soundPlayingIds') static function soundPlayingIds(out:cpp.RawPointer<Int>, capacity:Int):Int;
 }
 #end

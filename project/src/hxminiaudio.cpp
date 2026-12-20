@@ -1213,7 +1213,8 @@ namespace
 		bool keepPitch;
 		unsigned char* memory;
 		size_t memorySize;
-		float* pcm;
+		void* pcm;
+		ma_format pcmFormat;
 		ma_uint64 pcmFrames;
 		ma_uint32 pcmChannels;
 		bool hasDecoder;
@@ -1546,6 +1547,7 @@ namespace
 		sound->memory = NULL;
 		sound->memorySize = 0;
 		sound->pcm = NULL;
+		sound->pcmFormat = ma_format_f32;
 		sound->pcmFrames = 0;
 		sound->pcmChannels = 0;
 		sound->hasDecoder = false;
@@ -1618,14 +1620,144 @@ namespace
 
 	std::atomic<double> outputWall(0.0);
 	std::atomic<ma_uint64> outputFrame(0);
+	std::atomic<ma_uint32> outputFrames(0);
+	std::atomic<float> callbackLoad(0.0f);
+	std::atomic<float> callbackLoadPeak(0.0f);
+	std::atomic<double> callbackLongest(0.0);
+	std::atomic<int> callbackCount(0);
+	std::atomic<int> callbackOverloads(0);
+	std::atomic<int> callbackLate(0);
+	std::atomic<double> callbackLastStart(0.0);
+	std::atomic<bool> compactMemory(false);
+	std::atomic<bool> exclusiveMode(false);
+	bool exclusiveActive = false;
+	std::string backendPreference;
+	double outputOffset = 0.0;
+	double lastOutputTime = -1.0;
+	ma_resource_manager resourceManager;
+	bool resourceManagerActive = false;
 
 	void dataCallback(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
 	{
-		(void)pDevice;
 		(void)pInput;
+		const double start = wallMilliseconds();
 		outputFrame.store(ma_engine_get_time_in_pcm_frames(&engine), std::memory_order_relaxed);
-		outputWall.store(wallMilliseconds(), std::memory_order_release);
+		outputFrames.store(frameCount, std::memory_order_relaxed);
+		outputWall.store(start, std::memory_order_release);
 		ma_engine_read_pcm_frames(&engine, pOutput, frameCount, NULL);
+		const ma_uint32 rate = pDevice != NULL && pDevice->sampleRate > 0 ? pDevice->sampleRate : 48000;
+		const double budget = frameCount * 1000.0 / rate;
+		const double took = wallMilliseconds() - start;
+		const double previous = callbackLastStart.exchange(start, std::memory_order_relaxed);
+		if (previous > 0 && start - previous > budget * 2.0 + 4.0) callbackLate.fetch_add(1, std::memory_order_relaxed);
+		if (budget <= 0) return;
+		const float load = (float)(took / budget);
+		const float average = callbackLoad.load(std::memory_order_relaxed);
+		callbackLoad.store(average <= 0 ? load : average * 0.95f + load * 0.05f, std::memory_order_relaxed);
+		if (load > callbackLoadPeak.load(std::memory_order_relaxed)) callbackLoadPeak.store(load, std::memory_order_relaxed);
+		if (took > callbackLongest.load(std::memory_order_relaxed)) callbackLongest.store(took, std::memory_order_relaxed);
+		if (took > budget) callbackOverloads.fetch_add(1, std::memory_order_relaxed);
+		callbackCount.fetch_add(1, std::memory_order_relaxed);
+	}
+
+	void resetCallbackStats()
+	{
+		callbackLoad.store(0.0f);
+		callbackLoadPeak.store(0.0f);
+		callbackLongest.store(0.0);
+		callbackCount.store(0);
+		callbackOverloads.store(0);
+		callbackLate.store(0);
+		callbackLastStart.store(0.0);
+	}
+
+	ma_format decodeFormat()
+	{
+		return compactMemory.load() ? ma_format_s16 : ma_format_f32;
+	}
+
+	void* decodeAll(const unsigned char* data, size_t size, const char* path, ma_format format, ma_uint32 rate, ma_uint64* framesOut, ma_uint32* channelsOut, ma_uint32* rateOut)
+	{
+		ma_decoder_config config = ma_decoder_config_init(format, 0, rate);
+		ma_decoder decoder;
+		ma_result result = path != NULL ? ma_decoder_init_file(path, &config, &decoder) : ma_decoder_init_memory(data, size, &config, &decoder);
+		if (result != MA_SUCCESS) return NULL;
+		const ma_uint32 channels = decoder.outputChannels;
+		const size_t frameBytes = (size_t)ma_get_bytes_per_sample(format) * channels;
+		ma_uint64 total = 0;
+		if (ma_decoder_get_length_in_pcm_frames(&decoder, &total) != MA_SUCCESS) total = 0;
+		size_t capacity = total > 0 ? (size_t)total + 1 : (size_t)decoder.outputSampleRate * 4;
+		unsigned char* buffer = channels > 0 ? (unsigned char*)ma_malloc(capacity * frameBytes, NULL) : NULL;
+		ma_uint64 frames = 0;
+		while (buffer != NULL)
+		{
+			if (frames == capacity)
+			{
+				capacity *= 2;
+				unsigned char* grown = (unsigned char*)ma_realloc(buffer, capacity * frameBytes, NULL);
+				if (grown == NULL)
+				{
+					ma_free(buffer, NULL);
+					buffer = NULL;
+					break;
+				}
+				buffer = grown;
+			}
+			ma_uint64 read = 0;
+			ma_result status = ma_decoder_read_pcm_frames(&decoder, buffer + frames * frameBytes, capacity - frames, &read);
+			frames += read;
+			if (status != MA_SUCCESS || read == 0) break;
+		}
+		const ma_uint32 decodedRate = decoder.outputSampleRate;
+		ma_decoder_uninit(&decoder);
+		if (buffer == NULL || frames == 0)
+		{
+			if (buffer != NULL) ma_free(buffer, NULL);
+			return NULL;
+		}
+		*framesOut = frames;
+		*channelsOut = channels;
+		*rateOut = decodedRate;
+		return buffer;
+	}
+
+	double pcmBytes(Sound* sound)
+	{
+		if (sound->pcm == NULL || sound->parent >= 0) return 0;
+		return (double)sound->pcmFrames * sound->pcmChannels * ma_get_bytes_per_sample(sound->pcmFormat);
+	}
+
+	double dataSourceBytes(ma_data_source* source, bool streamed)
+	{
+		ma_format format = ma_format_unknown;
+		ma_uint32 channels = 0;
+		ma_uint32 rate = 0;
+		if (source == NULL || ma_data_source_get_data_format(source, &format, &channels, &rate, NULL, 0) != MA_SUCCESS) return 0;
+		const double frameBytes = (double)ma_get_bytes_per_sample(format) * channels;
+		if (streamed) return frameBytes * rate * 2.0;
+		ma_uint64 frames = 0;
+		if (ma_data_source_get_length_in_pcm_frames(source, &frames) != MA_SUCCESS) return 0;
+		return frameBytes * (double)frames;
+	}
+
+	double soundBytes(Sound* sound, std::vector<const void*>* seen)
+	{
+		double total = pcmBytes(sound) + (double)sound->memorySize;
+		ma_resource_manager_data_source* managed = sound->sound.pResourceManagerDataSource;
+		if (managed != NULL)
+		{
+			const bool streamed = (managed->flags & MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM) != 0;
+			const void* key = streamed ? (const void*)managed : (const void*)managed->backend.buffer.pNode;
+			bool counted = false;
+			if (seen != NULL)
+			{
+				for (const void* item : *seen) if (item == key) counted = true;
+				if (!counted) seen->push_back(key);
+			}
+			if (!counted) total += dataSourceBytes(managed, streamed);
+		}
+		if (sound->push != NULL) total += (double)ma_pcm_rb_get_subbuffer_size(&sound->push->ring) * sound->push->channels * sizeof(float);
+		return total;
 	}
 
 	void notificationCallback(const ma_device_notification* notification)
@@ -1676,6 +1808,7 @@ namespace
 		deviceConfig.playback.format = ma_format_f32;
 		deviceConfig.playback.channels = channels;
 		deviceConfig.playback.pDeviceID = id;
+		deviceConfig.playback.shareMode = exclusiveMode.load() ? ma_share_mode_exclusive : ma_share_mode_shared;
 		deviceConfig.sampleRate = sampleRate;
 		deviceConfig.periodSizeInMilliseconds = devicePeriod > 0 ? (ma_uint32)devicePeriod : 0;
 		deviceConfig.performanceProfile = deviceLowLatency ? ma_performance_profile_low_latency : ma_performance_profile_conservative;
@@ -1766,6 +1899,40 @@ namespace
 		}
 	}
 
+	void orderBackends(ma_backend* backends, size_t count)
+	{
+		if (backendPreference.empty() || count == 0) return;
+		std::vector<ma_backend> ordered;
+		size_t start = 0;
+		while (start <= backendPreference.size())
+		{
+			size_t end = backendPreference.find(',', start);
+			if (end == std::string::npos) end = backendPreference.size();
+			std::string name = backendPreference.substr(start, end - start);
+			while (!name.empty() && name[0] == ' ') name.erase(0, 1);
+			while (!name.empty() && name[name.size() - 1] == ' ') name.erase(name.size() - 1);
+			ma_backend wanted;
+			if (!name.empty() && ma_get_backend_from_name(name.c_str(), &wanted) == MA_SUCCESS)
+			{
+				for (size_t i = 0; i < count; i++)
+				{
+					if (backends[i] != wanted) continue;
+					bool present = false;
+					for (ma_backend item : ordered) if (item == wanted) present = true;
+					if (!present) ordered.push_back(wanted);
+				}
+			}
+			start = end + 1;
+		}
+		for (size_t i = 0; i < count; i++)
+		{
+			bool present = false;
+			for (ma_backend item : ordered) if (item == backends[i]) present = true;
+			if (!present) ordered.push_back(backends[i]);
+		}
+		for (size_t i = 0; i < count; i++) backends[i] = ordered[i];
+	}
+
 	bool startEngine(int sampleRate, int periodMilliseconds, bool lowLatency)
 	{
 		devicePeriod = periodMilliseconds;
@@ -1776,6 +1943,8 @@ namespace
 		ma_backend backends[ma_backend_null + 1];
 		size_t backendCount = 0;
 		if (ma_get_enabled_backends(backends, ma_backend_null + 1, &backendCount) != MA_SUCCESS) backendCount = 0;
+		orderBackends(backends, backendCount);
+		exclusiveActive = false;
 		for (size_t i = 0; i < backendCount && !deviceActive; i++)
 		{
 			if (ma_context_init(&backends[i], 1, NULL, &context) != MA_SUCCESS) continue;
@@ -1783,16 +1952,39 @@ namespace
 			if (ma_device_init(&context, &deviceConfig, &device) == MA_SUCCESS)
 			{
 				deviceActive = true;
+				exclusiveActive = deviceConfig.playback.shareMode == ma_share_mode_exclusive;
 				break;
+			}
+			if (deviceConfig.playback.shareMode == ma_share_mode_exclusive)
+			{
+				ma_device_config shared = deviceConfig;
+				shared.playback.shareMode = ma_share_mode_shared;
+				if (ma_device_init(&context, &shared, &device) == MA_SUCCESS)
+				{
+					deviceActive = true;
+					break;
+				}
 			}
 			ma_context_uninit(&context);
 			contextActive = false;
+		}
+
+		resetCallbackStats();
+		lastOutputTime = -1.0;
+		if (compactMemory.load() && !resourceManagerActive)
+		{
+			ma_resource_manager_config managerConfig = ma_resource_manager_config_init();
+			managerConfig.decodedFormat = ma_format_s16;
+			managerConfig.decodedChannels = 0;
+			managerConfig.decodedSampleRate = 0;
+			resourceManagerActive = ma_resource_manager_init(&managerConfig, &resourceManager) == MA_SUCCESS;
 		}
 
 		if (deviceActive)
 		{
 			ma_engine_config config = ma_engine_config_init();
 			config.pDevice = &device;
+			if (resourceManagerActive) config.pResourceManager = &resourceManager;
 			if (ma_engine_init(&config, &engine) == MA_SUCCESS)
 			{
 				engineActive = true;
@@ -1812,6 +2004,7 @@ namespace
 		if (!engineActive)
 		{
 			ma_engine_config config = ma_engine_config_init();
+			if (resourceManagerActive) config.pResourceManager = &resourceManager;
 			if (sampleRate > 0) config.sampleRate = (ma_uint32)sampleRate;
 			if (periodMilliseconds > 0) config.periodSizeInMilliseconds = (ma_uint32)periodMilliseconds;
 			engineActive = ma_engine_init(&config, &engine) == MA_SUCCESS;
@@ -1821,6 +2014,8 @@ namespace
 		{
 			if (contextActive) ma_context_uninit(&context);
 			contextActive = false;
+			if (resourceManagerActive) ma_resource_manager_uninit(&resourceManager);
+			resourceManagerActive = false;
 			return false;
 		}
 
@@ -1900,6 +2095,8 @@ namespace hxminiaudio
 		masterMeterActive = false;
 		ma_engine_uninit(&engine);
 		engineActive = false;
+		if (resourceManagerActive) ma_resource_manager_uninit(&resourceManager);
+		resourceManagerActive = false;
 		if (deviceActive) ma_device_uninit(&device);
 		deviceActive = false;
 		if (contextActive) ma_context_uninit(&context);
@@ -2202,30 +2399,19 @@ namespace hxminiaudio
 	{
 		if (data == NULL || size <= 0 || !engineInit()) return -1;
 		std::lock_guard<std::recursive_mutex> guard(lock);
-		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
-		ma_decoder_config decoderConfig = ma_decoder_config_init(ma_format_f32, 0, rate);
+		const bool compact = compactMemory.load();
+		const ma_format format = decodeFormat();
 		ma_uint64 frames = 0;
-		void* pcm = NULL;
-		if (ma_decode_memory(data, (size_t)size, &decoderConfig, &frames, &pcm) != MA_SUCCESS || pcm == NULL || frames == 0)
-		{
-			if (pcm != NULL) ma_free(pcm, NULL);
-			return -1;
-		}
+		ma_uint32 channels = 0;
+		ma_uint32 rate = 0;
+		void* pcm = decodeAll(data, (size_t)size, NULL, format, compact ? 0 : ma_engine_get_sample_rate(&engine), &frames, &channels, &rate);
+		if (pcm == NULL) return -1;
 		Sound* sound = newSound();
-		sound->pcm = (float*)pcm;
+		sound->pcm = pcm;
+		sound->pcmFormat = format;
 		sound->pcmFrames = frames;
-		sound->pcmChannels = decoderConfig.channels;
-		if (sound->pcmChannels == 0)
-		{
-			ma_decoder probe;
-			ma_decoder_config probeConfig = ma_decoder_config_init(ma_format_f32, 0, rate);
-			if (ma_decoder_init_memory(data, (size_t)size, &probeConfig, &probe) == MA_SUCCESS)
-			{
-				sound->pcmChannels = probe.outputChannels;
-				ma_decoder_uninit(&probe);
-			}
-		}
-		if (sound->pcmChannels == 0 || ma_audio_buffer_ref_init(ma_format_f32, sound->pcmChannels, sound->pcm, frames, &sound->bufferRef) != MA_SUCCESS)
+		sound->pcmChannels = channels;
+		if (ma_audio_buffer_ref_init(format, channels, pcm, frames, &sound->bufferRef) != MA_SUCCESS)
 		{
 			ma_free(pcm, NULL);
 			delete sound;
@@ -2299,9 +2485,10 @@ namespace hxminiaudio
 		if (source->pcm != NULL)
 		{
 			sound->pcm = source->pcm;
+			sound->pcmFormat = source->pcmFormat;
 			sound->pcmFrames = source->pcmFrames;
 			sound->pcmChannels = source->pcmChannels;
-			if (ma_audio_buffer_ref_init(ma_format_f32, source->pcmChannels, source->pcm, source->pcmFrames, &sound->bufferRef) != MA_SUCCESS)
+			if (ma_audio_buffer_ref_init(source->pcmFormat, source->pcmChannels, source->pcm, source->pcmFrames, &sound->bufferRef) != MA_SUCCESS)
 			{
 				delete sound;
 				return -1;
@@ -4039,7 +4226,8 @@ namespace
 		std::vector<unsigned char> data;
 		std::string path;
 		ma_uint32 sampleRate;
-		float* pcm;
+		ma_format format;
+		void* pcm;
 		ma_uint64 frames;
 		ma_uint32 channels;
 
@@ -4056,46 +4244,24 @@ namespace
 
 	void runJob(std::shared_ptr<LoadJob> job)
 	{
-		ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, job->sampleRate);
-		ma_decoder decoder;
-		ma_result result = job->path.empty()
-			? ma_decoder_init_memory(job->data.data(), job->data.size(), &config, &decoder)
-			: ma_decoder_init_file(job->path.c_str(), &config, &decoder);
-		if (result != MA_SUCCESS)
-		{
-			job->state.store(-1, std::memory_order_release);
-			return;
-		}
-		ma_uint32 channels = decoder.outputChannels;
-		std::vector<float> out;
-		ma_uint64 total = 0;
-		if (ma_decoder_get_length_in_pcm_frames(&decoder, &total) == MA_SUCCESS && total > 0) out.reserve((size_t)total * channels);
-		std::vector<float> chunk((size_t)4096 * channels);
-		while (!job->cancelled.load(std::memory_order_relaxed))
-		{
-			ma_uint64 read = 0;
-			ma_result status = ma_decoder_read_pcm_frames(&decoder, chunk.data(), 4096, &read);
-			if (read > 0) out.insert(out.end(), chunk.begin(), chunk.begin() + (size_t)read * channels);
-			if (status != MA_SUCCESS || read < 4096) break;
-		}
-		ma_decoder_uninit(&decoder);
+		ma_uint64 frames = 0;
+		ma_uint32 channels = 0;
+		ma_uint32 rate = 0;
+		void* pcm = job->path.empty()
+			? decodeAll(job->data.data(), job->data.size(), NULL, job->format, job->sampleRate, &frames, &channels, &rate)
+			: decodeAll(NULL, 0, job->path.c_str(), job->format, job->sampleRate, &frames, &channels, &rate);
 		job->data.clear();
 		job->data.shrink_to_fit();
-		if (job->cancelled.load(std::memory_order_relaxed) || out.empty() || channels == 0)
+		if (pcm == NULL || job->cancelled.load(std::memory_order_relaxed))
 		{
+			if (pcm != NULL) ma_free(pcm, NULL);
 			job->state.store(-1, std::memory_order_release);
 			return;
 		}
-		float* pcm = (float*)ma_malloc(out.size() * sizeof(float), NULL);
-		if (pcm == NULL)
-		{
-			job->state.store(-1, std::memory_order_release);
-			return;
-		}
-		memcpy(pcm, out.data(), out.size() * sizeof(float));
 		job->pcm = pcm;
-		job->frames = out.size() / channels;
+		job->frames = frames;
 		job->channels = channels;
+		job->sampleRate = rate;
 		job->state.store(1, std::memory_order_release);
 	}
 
@@ -4142,13 +4308,14 @@ namespace
 		return std::shared_ptr<LoadJob>();
 	}
 
-	int soundFromPcm(float* pcm, ma_uint64 frames, ma_uint32 channels, ma_uint32 sampleRate, int group)
+	int soundFromPcm(void* pcm, ma_format format, ma_uint64 frames, ma_uint32 channels, ma_uint32 sampleRate, int group)
 	{
 		Sound* sound = newSound();
 		sound->pcm = pcm;
+		sound->pcmFormat = format;
 		sound->pcmFrames = frames;
 		sound->pcmChannels = channels;
-		if (ma_audio_buffer_ref_init(ma_format_f32, channels, pcm, frames, &sound->bufferRef) != MA_SUCCESS)
+		if (ma_audio_buffer_ref_init(format, channels, pcm, frames, &sound->bufferRef) != MA_SUCCESS)
 		{
 			ma_free(pcm, NULL);
 			delete sound;
@@ -4286,12 +4453,24 @@ namespace hxminiaudio
 		if (bytes < 1 || bytes > 4 || bitsPerSample % 8 != 0) return -1;
 		ma_uint64 frames = (ma_uint64)byteLength / ((ma_uint64)bytes * channels);
 		if (frames == 0) return -1;
-		float* pcm = (float*)ma_malloc((size_t)frames * channels * sizeof(float), NULL);
-		if (pcm == NULL) return -1;
 		size_t samples = (size_t)frames * channels;
+		if (compactMemory.load() && bitsPerSample <= 16)
+		{
+			short* compact = (short*)ma_malloc(samples * sizeof(short), NULL);
+			if (compact == NULL) return -1;
+			for (size_t i = 0; i < samples; i++)
+			{
+				float value = sampleAt(data, bitsPerSample, (int)i) * 32768.0f;
+				compact[i] = (short)(value > 32767.0f ? 32767.0f : (value < -32768.0f ? -32768.0f : value));
+			}
+			std::lock_guard<std::recursive_mutex> guard(lock);
+			return soundFromPcm(compact, ma_format_s16, frames, (ma_uint32)channels, (ma_uint32)sampleRate, group);
+		}
+		float* pcm = (float*)ma_malloc(samples * sizeof(float), NULL);
+		if (pcm == NULL) return -1;
 		for (size_t i = 0; i < samples; i++) pcm[i] = sampleAt(data, bitsPerSample, (int)i);
 		std::lock_guard<std::recursive_mutex> guard(lock);
-		return soundFromPcm(pcm, frames, (ma_uint32)channels, (ma_uint32)sampleRate, group);
+		return soundFromPcm(pcm, ma_format_f32, frames, (ma_uint32)channels, (ma_uint32)sampleRate, group);
 	}
 
 	int streamCreate(int channels, int sampleRate, double bufferMilliseconds, int group)
@@ -4413,7 +4592,8 @@ namespace hxminiaudio
 		std::shared_ptr<LoadJob> job = std::make_shared<LoadJob>();
 		job->pcm = NULL;
 		job->data.assign(data, data + size);
-		job->sampleRate = ma_engine_get_sample_rate(&engine);
+		job->format = decodeFormat();
+		job->sampleRate = compactMemory.load() ? 0 : ma_engine_get_sample_rate(&engine);
 		return startJob(job);
 	}
 
@@ -4423,7 +4603,8 @@ namespace hxminiaudio
 		std::shared_ptr<LoadJob> job = std::make_shared<LoadJob>();
 		job->pcm = NULL;
 		job->path = path;
-		job->sampleRate = ma_engine_get_sample_rate(&engine);
+		job->format = decodeFormat();
+		job->sampleRate = compactMemory.load() ? 0 : ma_engine_get_sample_rate(&engine);
 		return startJob(job);
 	}
 
@@ -4438,7 +4619,7 @@ namespace hxminiaudio
 		std::shared_ptr<LoadJob> job = findJob(id, false);
 		if (!job || job->state.load(std::memory_order_acquire) != 1) return -1;
 		findJob(id, true);
-		float* pcm = job->pcm;
+		void* pcm = job->pcm;
 		job->pcm = NULL;
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		if (!engineActive)
@@ -4446,7 +4627,7 @@ namespace hxminiaudio
 			ma_free(pcm, NULL);
 			return -1;
 		}
-		return soundFromPcm(pcm, job->frames, job->channels, job->sampleRate, group);
+		return soundFromPcm(pcm, job->format, job->frames, job->channels, job->sampleRate, group);
 	}
 
 	void jobCancel(int id)
@@ -4454,5 +4635,158 @@ namespace hxminiaudio
 		std::shared_ptr<LoadJob> job = findJob(id, true);
 		if (!job) return;
 		job->cancelled.store(true, std::memory_order_relaxed);
+	}
+}
+
+namespace hxminiaudio
+{
+	void engineSetCompactMemory(bool enabled)
+	{
+		compactMemory.store(enabled);
+	}
+
+	bool engineCompactMemory()
+	{
+		return compactMemory.load();
+	}
+
+	void engineSetBackends(const char* names)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		backendPreference = names != NULL ? names : "";
+	}
+
+	void engineSetExclusive(bool enabled)
+	{
+		exclusiveMode.store(enabled);
+	}
+
+	bool engineExclusive()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		return engineActive && deviceActive && exclusiveActive;
+	}
+
+	void engineSetOutputOffset(double milliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		outputOffset = milliseconds;
+		lastOutputTime = -1.0;
+	}
+
+	double engineOutputOffset()
+	{
+		return outputOffset;
+	}
+
+	double engineOutputTime()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!engineActive) return 0;
+		const ma_uint32 rate = ma_engine_get_sample_rate(&engine);
+		if (rate == 0) return 0;
+		const double wall = outputWall.load(std::memory_order_acquire);
+		const double mixed = (double)ma_engine_get_time_in_pcm_frames(&engine) * 1000.0 / rate;
+		double heard;
+		if (wall <= 0 || suspended)
+		{
+			heard = mixed - engineLatency();
+		}
+		else
+		{
+			const double frameMs = (double)outputFrame.load(std::memory_order_relaxed) * 1000.0 / rate;
+			const double chunk = (double)outputFrames.load(std::memory_order_relaxed) * 1000.0 / rate;
+			double elapsed = wallMilliseconds() - wall;
+			if (elapsed < 0) elapsed = 0;
+			if (elapsed > chunk * 2.0 + 5.0) elapsed = chunk * 2.0 + 5.0;
+			heard = frameMs + elapsed - engineLatency();
+		}
+		heard += outputOffset;
+		if (heard < 0) heard = 0;
+		if (lastOutputTime >= 0 && heard < lastOutputTime && lastOutputTime - heard < 50.0) heard = lastOutputTime;
+		lastOutputTime = heard;
+		return heard;
+	}
+
+	float engineLoad()
+	{
+		return callbackLoad.load(std::memory_order_relaxed);
+	}
+
+	float engineLoadPeak()
+	{
+		return callbackLoadPeak.load(std::memory_order_relaxed);
+	}
+
+	double engineLongestCallback()
+	{
+		return callbackLongest.load(std::memory_order_relaxed);
+	}
+
+	int engineCallbacks()
+	{
+		return callbackCount.load(std::memory_order_relaxed);
+	}
+
+	int engineOverloads()
+	{
+		return callbackOverloads.load(std::memory_order_relaxed);
+	}
+
+	int engineLateCallbacks()
+	{
+		return callbackLate.load(std::memory_order_relaxed);
+	}
+
+	void engineResetStats()
+	{
+		resetCallbackStats();
+	}
+
+	int engineVoices()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		int playing = 0;
+		for (Sound* sound : sounds) if (sound != NULL && ma_sound_is_playing(&sound->sound)) playing++;
+		return playing;
+	}
+
+	double engineMemoryBytes()
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		std::vector<const void*> seen;
+		double total = 0;
+		for (Sound* sound : sounds) if (sound != NULL) total += soundBytes(sound, &seen);
+		return total;
+	}
+
+	double soundMemoryBytes(int id)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		return sound != NULL ? soundBytes(sound, NULL) : 0;
+	}
+
+	bool soundIsStreamed(int id)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		Sound* sound = findSound(id);
+		if (sound == NULL) return false;
+		ma_resource_manager_data_source* managed = sound->sound.pResourceManagerDataSource;
+		return (managed != NULL && (managed->flags & MA_RESOURCE_MANAGER_DATA_SOURCE_FLAG_STREAM) != 0) || sound->hasDecoder || sound->push != NULL;
+	}
+
+	int soundPlayingIds(int* out, int capacity)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		int count = 0;
+		for (size_t i = 0; i < sounds.size(); i++)
+		{
+			Sound* sound = sounds[i];
+			if (sound == NULL || !ma_sound_is_playing(&sound->sound)) continue;
+			if (count < capacity && out != NULL) out[count] = makeHandle((int)i, soundGenerations[i]);
+			count++;
+		}
+		return count;
 	}
 }

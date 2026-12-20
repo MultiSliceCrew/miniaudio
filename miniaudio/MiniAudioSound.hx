@@ -43,6 +43,21 @@ class MiniAudioSound
 	public var speed(default, set):Float = 1;
 
 	/**
+	 * Bytes this sound uses: decoded audio, compressed data kept in memory or its stream buffers.
+	 */
+	public var memoryBytes(get, never):Float;
+
+	/**
+	 * Whether this sound is decoded while it plays instead of kept decoded in memory.
+	 */
+	public var streamed(get, never):Bool;
+
+	/**
+	 * The position that is being heard right now, `time` minus what is still in the output buffer.
+	 */
+	public var heardTime(get, never):Float;
+
+	/**
 	 * Whether changing `speed` keeps the tone (time stretching) instead of making it higher or lower.
 	 */
 	public var preservePitch(default, set):Bool = true;
@@ -74,7 +89,7 @@ class MiniAudioSound
 	{
 		#if cpp
 		if (path == null || !MiniAudio.init()) return null;
-		var id:Int = MiniAudioNative.soundLoadFileEx(untyped __cpp__('{0}.utf8_str()', path), stream, group != null ? group.id : -1);
+		var id:Int = MiniAudioNative.soundLoadFileEx(untyped __cpp__('{0}.utf8_str()', path), MiniAudio.shouldStream(path, stream), group != null ? group.id : -1);
 		return wrap(id, group);
 		#else
 		return null;
@@ -448,7 +463,7 @@ class MiniAudioSound
 	public static function fromAsset(key:String, stream:Bool = false, ?group:MiniAudioGroup):MiniAudioSound
 	{
 		#if sys
-		if (sys.FileSystem.exists(key)) return stream ? fromFile(key, true, group) : fromBytes(sys.io.File.getBytes(key), group);
+		if (sys.FileSystem.exists(key)) return MiniAudio.shouldStream(key, stream) ? fromFile(key, true, group) : fromBytes(sys.io.File.getBytes(key), group);
 		#end
 		#if openfl
 		if (openfl.utils.Assets.exists(key)) return fromBytes(openfl.utils.Assets.getBytes(key), group);
@@ -727,5 +742,29 @@ class MiniAudioSound
 		MiniAudioNative.soundSetDoppler(id, doppler);
 		#end
 		return doppler;
+	}
+
+	function get_memoryBytes():Float
+	{
+		#if cpp
+		return valid ? MiniAudioNative.soundMemoryBytes(id) : 0;
+		#else
+		return 0;
+		#end
+	}
+
+	function get_streamed():Bool
+	{
+		#if cpp
+		return valid && MiniAudioNative.soundIsStreamed(id);
+		#else
+		return false;
+		#end
+	}
+
+	function get_heardTime():Float
+	{
+		final ahead:Float = Math.max(0, MiniAudio.time - MiniAudio.outputTime);
+		return Math.max(0, time - ahead * pitch * speed);
 	}
 }

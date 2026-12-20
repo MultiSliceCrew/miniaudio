@@ -11,8 +11,8 @@
 		"native"
 	],
 	"description": "Haxe/C++ bindings for miniaudio with OGG, MP3, FLAC and WAV decoding, sound groups, fades, delayed playback, loop points, metering, spectrum analysis, recording, generators, 3D sound, microphone input, cues, playlists, beat detection, dynamics, chorus, time stretching, pitch shifting, synced stems, push streams, async loading, a parametric equalizer, offline rendering and focus handling.",
-	"version": "1.11.0",
-	"releasenote": "Time stretching, pitch shift, synced stems, PCM and push streams, async loading, parametric EQ, gate, distortion modes, auto pan and phaser",
+	"version": "1.12.0",
+	"releasenote": "Compact memory, smoothed output clock, debug stats, zip archives and format detection",
 	"classPath": "",
 	"contributors": [
 		"Brenninho"

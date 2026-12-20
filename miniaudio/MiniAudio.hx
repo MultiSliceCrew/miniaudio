@@ -22,6 +22,56 @@ class MiniAudio
 	public static var onDeviceChange:Void->Void;
 	public static var autoSuspend:Bool = true;
 	public static var autoUpdate:Bool = true;
+
+	/**
+	 * Decodes sounds as 16 bit at the file's own sample rate instead of 32 bit float at the engine rate,
+	 * which uses half the memory or less. Set it before `init()`.
+	 */
+	public static var compactMemory(get, set):Bool;
+
+	/**
+	 * Files bigger than this many bytes are streamed by `MiniAudioSound.fromFile` and `fromAsset` instead
+	 * of decoded into memory. `0` turns it off.
+	 */
+	public static var streamAboveBytes:Int = 0;
+
+	/**
+	 * Backends to try first, such as `["aaudio", "opensl"]` on Android or `["wasapi"]` on Windows.
+	 * The rest are tried after them. Set it before `init()`.
+	 */
+	public static var backends(default, set):Array<String> = [];
+
+	/**
+	 * Asks for an exclusive output stream for lower latency (AAudio exclusive, WASAPI exclusive),
+	 * falling back to a shared one. Set it before `init()`.
+	 */
+	public static var exclusive(get, set):Bool;
+
+	/**
+	 * Whether the running device got the exclusive stream.
+	 */
+	public static var exclusiveActive(get, never):Bool;
+
+	/**
+	 * Milliseconds of audio that is being heard right now: the engine clock minus the output latency,
+	 * smoothed between audio callbacks and never going back. Use it to sync visuals to sound.
+	 */
+	public static var outputTime(get, never):Float;
+
+	/**
+	 * Milliseconds added to `outputTime`, for a calibration offset the player picks.
+	 */
+	public static var outputOffset(get, set):Float;
+
+	/**
+	 * Bytes used by decoded sounds, compressed sounds in memory and stream buffers.
+	 */
+	public static var memoryUsed(get, never):Float;
+
+	/**
+	 * Sounds playing right now.
+	 */
+	public static var voices(get, never):Int;
 	public static var masterEffects(default, null):MiniAudioEffects = new MiniAudioEffects(-1);
 
 	static var trackedSounds:Array<MiniAudioSound> = [];
@@ -563,5 +613,114 @@ class MiniAudio
 		#else
 		return 0;
 		#end
+	}
+
+	static function get_compactMemory():Bool
+	{
+		#if cpp
+		return MiniAudioNative.engineCompactMemory();
+		#else
+		return false;
+		#end
+	}
+
+	static function set_compactMemory(value:Bool):Bool
+	{
+		#if cpp
+		MiniAudioNative.engineSetCompactMemory(value);
+		#end
+		return value;
+	}
+
+	static function set_backends(value:Array<String>):Array<String>
+	{
+		backends = value != null ? value : [];
+		#if cpp
+		MiniAudioNative.engineSetBackends(untyped __cpp__('{0}.utf8_str()', backends.join(",")));
+		#end
+		return backends;
+	}
+
+	static function get_exclusive():Bool
+	{
+		return exclusiveWanted;
+	}
+
+	static var exclusiveWanted:Bool = false;
+
+	static function set_exclusive(value:Bool):Bool
+	{
+		exclusiveWanted = value;
+		#if cpp
+		MiniAudioNative.engineSetExclusive(value);
+		#end
+		return value;
+	}
+
+	static function get_exclusiveActive():Bool
+	{
+		#if cpp
+		return MiniAudioNative.engineExclusive();
+		#else
+		return false;
+		#end
+	}
+
+	static function get_outputTime():Float
+	{
+		#if cpp
+		return MiniAudioNative.engineOutputTime();
+		#else
+		return 0;
+		#end
+	}
+
+	static function get_outputOffset():Float
+	{
+		#if cpp
+		return MiniAudioNative.engineOutputOffset();
+		#else
+		return 0;
+		#end
+	}
+
+	static function set_outputOffset(value:Float):Float
+	{
+		#if cpp
+		MiniAudioNative.engineSetOutputOffset(value);
+		#end
+		return value;
+	}
+
+	static function get_memoryUsed():Float
+	{
+		#if cpp
+		return MiniAudioNative.engineMemoryBytes();
+		#else
+		return 0;
+		#end
+	}
+
+	static function get_voices():Int
+	{
+		#if cpp
+		return MiniAudioNative.engineVoices();
+		#else
+		return 0;
+		#end
+	}
+
+	@:allow(miniaudio)
+	static function shouldStream(path:String, stream:Bool):Bool
+	{
+		if (stream || streamAboveBytes <= 0 || path == null) return stream;
+		#if sys
+		try
+		{
+			return sys.FileSystem.exists(path) && sys.FileSystem.stat(path).size > streamAboveBytes;
+		}
+		catch (_:Dynamic) {}
+		#end
+		return false;
 	}
 }

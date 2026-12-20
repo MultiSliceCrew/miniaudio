@@ -1,9 +1,17 @@
 Changelog
 =========
 
-Unreleased
-----------
+1.12.0
+------
 
+- `MiniAudio.compactMemory`: sounds are decoded as 16 bit at the file's own sample rate instead of 32 bit float at the engine rate, through a resource manager of its own for files, in `decoded`, `fromPcm` and background loads. A 22 kHz effect uses about a quarter of the memory.
+- `MiniAudio.streamAboveBytes`: `fromFile` and `fromAsset` stream files bigger than this instead of decoding them.
+- `MiniAudio.memoryUsed` and `MiniAudioSound.memoryBytes`, with decoded data shared between sounds of the same file counted once, and `MiniAudioSound.streamed`.
+- `MiniAudio.outputTime`: the position being heard right now, smoothed between audio callbacks, never going back, with `outputOffset` for calibration. `MiniAudioSound.heardTime` does the same for one sound.
+- `MiniAudio.backends` picks which backends are tried first, and `MiniAudio.exclusive` asks for an exclusive stream (AAudio, WASAPI) with a fallback to a shared one, reported by `exclusiveActive`.
+- `MiniAudioDebug`: audio thread load and peak, the longest callback, callbacks that overran their budget or came late, playing voices, ids of playing sounds, memory and a `text()` summary for overlays.
+- `MiniAudioFormat` finds the format of a file from its first bytes (WAV, MP3, FLAC, Vorbis, and Opus, AIFF and MP4 reported as not supported).
+- `MiniAudioArchive` plays sounds stored in a zip file or in zip bytes without extracting it, reading only the files asked for.
 - Fixed the Windows build: the bundled stb_vorbis left macros named `L`, `C`, `R` and others defined, which broke the Windows SDK headers that miniaudio includes after it.
 
 1.11.0

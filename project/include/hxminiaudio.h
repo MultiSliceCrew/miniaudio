@@ -179,4 +179,25 @@ namespace hxminiaudio
 	int jobState(int id);
 	int jobTake(int id, int group);
 	void jobCancel(int id);
+
+	void engineSetCompactMemory(bool enabled);
+	bool engineCompactMemory();
+	void engineSetBackends(const char* names);
+	void engineSetExclusive(bool enabled);
+	bool engineExclusive();
+	void engineSetOutputOffset(double milliseconds);
+	double engineOutputOffset();
+	double engineOutputTime();
+	float engineLoad();
+	float engineLoadPeak();
+	double engineLongestCallback();
+	int engineCallbacks();
+	int engineOverloads();
+	int engineLateCallbacks();
+	void engineResetStats();
+	int engineVoices();
+	double engineMemoryBytes();
+	double soundMemoryBytes(int id);
+	bool soundIsStreamed(int id);
+	int soundPlayingIds(int* out, int capacity);
 }
