@@ -200,6 +200,12 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::platformOutputLatency') static function platformOutputLatency():Float;
 	@:native('::hxminiaudio::platformVolume') static function platformVolume():Float;
 	@:native('::hxminiaudio::platformRespectSilentSwitch') static function platformRespectSilentSwitch(respect:Bool):Bool;
+	@:native('::hxminiaudio::engineHintActive') static function engineHintActive():Bool;
+	@:native('::hxminiaudio::codecName') static function codecName():cpp.ConstCharStar;
+	@:native('::hxminiaudio::codecSetEnabled') static function codecSetEnabled(enabled:Bool):Void;
+	@:native('::hxminiaudio::codecEnabled') static function codecEnabled():Bool;
+	@:native('::hxminiaudio::codecSupports') static function codecSupports(kind:Int):Bool;
+	@:native('::hxminiaudio::codecInfo') static function codecInfo(path:cpp.ConstCharStar, out:cpp.RawPointer<Float>):Bool;
 	@:native('::hxminiaudio::soundPlayingIds') static function soundPlayingIds(out:cpp.RawPointer<Int>, capacity:Int):Int;
 }
 #end

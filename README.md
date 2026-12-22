@@ -30,7 +30,7 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - `MiniAudioMeter` with attack and release ballistics, peak hold, clip detection and a decibel scale for VU meters.
 - `MiniAudioTempo`, offline tempo and first beat detection from a `MiniAudioAnalysis`.
 - `MiniAudioCalibrator`, a robust drift estimate (median offset and jitter) with confidence and a calibrated callback for audio sync.
-- OGG Vorbis decoding (stb_vorbis, kept in its own namespace so it never clashes with other copies), next to WAV, MP3 and FLAC.
+- OGG Vorbis decoding (stb_vorbis, kept in its own namespace so it never clashes with other copies), next to WAV, MP3, FLAC and AIFF.
 - Compressor with soft knee and makeup gain, a peak limiter, chorus and flanger, tremolo and stereo width on groups and the master output, with a gain reduction readout for meters.
 - `master()` and `underwater()` presets.
 - Speed from 0.25x to 4x with time stretching that keeps the tone (WSOLA), and a pitch shift in semitones that keeps the speed. `time` accounts for the stretcher's delay.
@@ -45,6 +45,7 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - `MiniAudioFormat` detection from file headers and `MiniAudioArchive` for sounds inside zip files.
 - Convolution reverb from impulse responses or a generated room, a ten band graphic equalizer and a lookahead limiter.
 - `MiniAudioMusic`: EBU R128 loudness and normalization, key (with Camelot codes), tempo with the first beat, and silence trimming.
+- `MiniAudioCodecs`: M4A, AAC, Opus, AMR, WMA and more through the decoder of the system (MediaCodec, AudioToolbox, Media Foundation), and AIFF everywhere.
 - `MiniAudioSystem`: output route, system latency, volume, silent mode, interruptions and route latency compensation on phones.
 
 ## Platforms

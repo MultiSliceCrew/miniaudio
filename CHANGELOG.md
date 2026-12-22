@@ -1,6 +1,15 @@
 Changelog
 =========
 
+1.14.0
+------
+
+- `MiniAudioCodecs`: M4A, AAC, Opus, AMR, WMA, CAF, AC3 and Matroska audio decoded by the system itself, with MediaCodec on Android, AudioToolbox on macOS and iOS and Media Foundation on Windows. They work everywhere a file does: sounds, streams, bytes, analysis, `MiniAudioMusic` and `MiniAudioRender`, with exact seeking and the encoder delay of AAC files removed.
+- AIFF and AIFF-C (8, 16, 24 and 32 bit, `sowt` and float) decode on every platform, without the system decoder.
+- `MiniAudioCodecs.info` reads the channels, sample rate and length of a file without decoding it, `supports` tells if a format plays here and `extensions` lists them for file dialogs.
+- `MiniAudioFormat` detects AAC, CAF, WMA, AMR, AC3 and Matroska too. Raw AAC files were reported as MP3 before.
+- The audio thread tells Android 13 and newer how much work it does (`APerformanceHint`), so the system keeps it on a fast enough core and it crackles less when the game is busy. `MiniAudioSystem.performanceHint` tells if it's on.
+
 1.13.0
 ------
 

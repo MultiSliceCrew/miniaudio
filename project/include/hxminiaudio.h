@@ -224,4 +224,11 @@ namespace hxminiaudio
 	double platformOutputLatency();
 	double platformVolume();
 	bool platformRespectSilentSwitch(bool respect);
+
+	bool engineHintActive();
+	const char* codecName();
+	void codecSetEnabled(bool enabled);
+	bool codecEnabled();
+	bool codecSupports(int kind);
+	bool codecInfo(const char* path, double* out);
 }

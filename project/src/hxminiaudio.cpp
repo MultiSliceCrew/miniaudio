@@ -50,6 +50,9 @@ using namespace hxminiaudio_vorbis;
 #include <thread>
 #include <vector>
 
+#include "native_codecs.inl"
+#include "native_performance.inl"
+
 namespace
 {
 	const int INDEX_BITS = 16;
@@ -1944,6 +1947,7 @@ namespace
 		const double previous = callbackLastStart.exchange(start, std::memory_order_relaxed);
 		if (previous > 0 && start - previous > budget * 2.0 + 4.0) callbackLate.fetch_add(1, std::memory_order_relaxed);
 		if (budget <= 0) return;
+		hintAudioWork(budget, took);
 		const float load = (float)(took / budget);
 		const float average = callbackLoad.load(std::memory_order_relaxed);
 		callbackLoad.store(average <= 0 ? load : average * 0.95f + load * 0.05f, std::memory_order_relaxed);
@@ -1971,7 +1975,7 @@ namespace
 
 	void* decodePcm(const unsigned char* data, size_t size, const char* path, ma_format format, ma_uint32 rate, ma_uint64* framesOut, ma_uint32* channelsOut, ma_uint32* rateOut)
 	{
-		ma_decoder_config config = ma_decoder_config_init(format, 0, rate);
+		ma_decoder_config config = codecDecoderConfig(format, 0, rate);
 		ma_decoder decoder;
 		ma_result result = path != NULL ? ma_decoder_init_file(path, &config, &decoder) : ma_decoder_init_memory(data, size, &config, &decoder);
 		if (result != MA_SUCCESS) return NULL;
@@ -2270,12 +2274,14 @@ namespace
 
 		resetCallbackStats();
 		lastOutputTime = -1.0;
-		if (compactMemory.load() && !resourceManagerActive)
+		if (!resourceManagerActive && (compactMemory.load() || deviceActive))
 		{
 			ma_resource_manager_config managerConfig = ma_resource_manager_config_init();
-			managerConfig.decodedFormat = ma_format_s16;
+			managerConfig.decodedFormat = compactMemory.load() ? ma_format_s16 : ma_format_f32;
 			managerConfig.decodedChannels = 0;
-			managerConfig.decodedSampleRate = 0;
+			managerConfig.decodedSampleRate = compactMemory.load() ? 0 : device.sampleRate;
+			managerConfig.ppCustomDecodingBackendVTables = CODEC_BACKENDS;
+			managerConfig.customDecodingBackendCount = 1;
 			resourceManagerActive = ma_resource_manager_init(&managerConfig, &resourceManager) == MA_SUCCESS;
 		}
 
@@ -2375,6 +2381,7 @@ namespace hxminiaudio
 		recordStop();
 		captureStop();
 		if (deviceActive) ma_device_stop(&device);
+		hintStop();
 		for (size_t i = 0; i < sounds.size(); i++)
 		{
 			destroySound(sounds[i]);
@@ -2446,6 +2453,7 @@ namespace hxminiaudio
 			destroySound(sound);
 		}
 		drainRecording();
+		hintUpdate();
 		if (!restartRequested.exchange(false) || suspended) return;
 		ma_device* current = ma_engine_get_device(&engine);
 		if (current != NULL && ma_device_get_state(current) != ma_device_state_started) ma_device_start(current);
@@ -2633,7 +2641,7 @@ namespace hxminiaudio
 		}
 		memcpy(sound->memory, data, (size_t)size);
 		sound->memorySize = (size_t)size;
-		ma_decoder_config decoderConfig = ma_decoder_config_init(ma_format_f32, 0, 0);
+		ma_decoder_config decoderConfig = codecDecoderConfig(ma_format_f32, 0, 0);
 		if (ma_decoder_init_memory(sound->memory, (size_t)size, &decoderConfig, &sound->decoder) != MA_SUCCESS)
 		{
 			free(sound->memory);
@@ -2803,7 +2811,7 @@ namespace hxminiaudio
 		}
 		else if (source->memory != NULL)
 		{
-			ma_decoder_config decoderConfig = ma_decoder_config_init(ma_format_f32, 0, 0);
+			ma_decoder_config decoderConfig = codecDecoderConfig(ma_format_f32, 0, 0);
 			if (ma_decoder_init_memory(source->memory, source->memorySize, &decoderConfig, &sound->decoder) != MA_SUCCESS)
 			{
 				delete sound;
@@ -3796,7 +3804,7 @@ namespace hxminiaudio
 	int fileAnalyze(const char* path, float* outMin, float* outMax, int points, double* stats)
 	{
 		if (path == NULL) return -1;
-		ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+		ma_decoder_config config = codecDecoderConfig(ma_format_f32, 0, 0);
 		ma_decoder decoder;
 		if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) return -1;
 		const int frames = decoderAnalyze(&decoder, outMin, outMax, points, stats);
@@ -3807,7 +3815,7 @@ namespace hxminiaudio
 	int memoryAnalyze(const unsigned char* data, int size, float* outMin, float* outMax, int points, double* stats)
 	{
 		if (data == NULL || size <= 0) return -1;
-		ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 0, 0);
+		ma_decoder_config config = codecDecoderConfig(ma_format_f32, 0, 0);
 		ma_decoder decoder;
 		if (ma_decoder_init_memory(data, (size_t)size, &config, &decoder) != MA_SUCCESS) return -1;
 		const int frames = decoderAnalyze(&decoder, outMin, outMax, points, stats);
@@ -3818,7 +3826,7 @@ namespace hxminiaudio
 	bool decodeAll(const char* path, ma_uint32 sampleRate, ma_uint32 channels, std::vector<float>& out, ma_uint32* outRate, ma_uint32* outChannels)
 	{
 		if (path == NULL) return false;
-		ma_decoder_config config = ma_decoder_config_init(ma_format_f32, channels, sampleRate);
+		ma_decoder_config config = codecDecoderConfig(ma_format_f32, channels, sampleRate);
 		ma_decoder decoder;
 		if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) return false;
 		ma_uint32 rate = decoder.outputSampleRate;
@@ -5775,6 +5783,48 @@ namespace hxminiaudio
 #else
 		return -1;
 #endif
+	}
+
+	bool engineHintActive()
+	{
+		return hintActive();
+	}
+
+	const char* codecName()
+	{
+		return PlatformCodec::name();
+	}
+
+	void codecSetEnabled(bool enabled)
+	{
+		codecsActive.store(enabled);
+	}
+
+	bool codecEnabled()
+	{
+		return codecsActive.load();
+	}
+
+	bool codecSupports(int kind)
+	{
+		if (kind == CODEC_AIFF) return true;
+		return kind > CODEC_NONE && kind <= CODEC_MATROSKA && codecsActive.load() && PlatformCodec::handles((CodecKind)kind);
+	}
+
+	bool codecInfo(const char* path, double* out)
+	{
+		if (path == NULL || out == NULL) return false;
+		ma_decoder_config config = codecDecoderConfig(ma_format_unknown, 0, 0);
+		ma_decoder decoder;
+		if (ma_decoder_init_file(path, &config, &decoder) != MA_SUCCESS) return false;
+		ma_uint64 frames = 0;
+		if (ma_decoder_get_length_in_pcm_frames(&decoder, &frames) != MA_SUCCESS) frames = 0;
+		out[0] = decoder.outputChannels;
+		out[1] = decoder.outputSampleRate;
+		out[2] = decoder.outputSampleRate > 0 ? (double)frames * 1000.0 / decoder.outputSampleRate : 0.0;
+		out[3] = ma_get_bytes_per_sample(decoder.outputFormat) * 8;
+		ma_decoder_uninit(&decoder);
+		return true;
 	}
 
 	bool platformRespectSilentSwitch(bool respect)

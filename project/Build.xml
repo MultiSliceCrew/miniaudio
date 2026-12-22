@@ -9,6 +9,8 @@
 		<depend name="${this_dir}/include/miniaudio.h"/>
 		<depend name="${this_dir}/include/hxminiaudio.h"/>
 		<depend name="${this_dir}/include/stb_vorbis.c"/>
+		<depend name="${this_dir}/src/native_codecs.inl"/>
+		<depend name="${this_dir}/src/native_performance.inl"/>
 		<file name="src/hxminiaudio.cpp" unless="iphone"/>
 		<file name="src/hxminiaudio.mm" if="iphone"/>
 	</files>
@@ -24,6 +26,8 @@
 		<lib name="-lm" if="linux"/>
 		<lib name="-ldl" if="android"/>
 		<lib name="-lOpenSLES" if="android"/>
+		<lib name="ole32.lib" if="windows" unless="mingw"/>
+		<lib name="-lole32" if="mingw"/>
 		<vflag name="-framework" value="CoreFoundation" if="macos || iphone"/>
 		<vflag name="-framework" value="CoreAudio" if="macos"/>
 		<vflag name="-framework" value="AudioToolbox" if="macos || iphone"/>

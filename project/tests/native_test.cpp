@@ -631,5 +631,85 @@ int main(int argc, char** argv)
 		hxminiaudio::engineSetBackends("");
 	}
 
+	{
+		hxminiaudio::engineSetBackends("null");
+		expect(hxminiaudio::engineInit(), "codec engine");
+		for (int variant = 0; variant < 4; variant++)
+		{
+			const int bytes = variant == 0 ? 2 : variant == 1 ? 3 : variant == 2 ? 2 : 4;
+			const char* type = variant == 2 ? "sowt" : variant == 3 ? "fl32" : "NONE";
+			const int frames = 4410;
+			std::vector<unsigned char> aiff;
+			auto text = [&](const char* value) { for (int i = 0; i < 4; i++) aiff.push_back((unsigned char)value[i]); };
+			auto big = [&](uint32_t value, int size) { for (int i = size - 1; i >= 0; i--) aiff.push_back((value >> (i * 8)) & 0xFF); };
+			text("FORM");
+			big(0, 4);
+			text(variant < 2 ? "AIFF" : "AIFC");
+			text("NAME");
+			big(3, 4);
+			aiff.push_back('a');
+			aiff.push_back('b');
+			aiff.push_back('c');
+			aiff.push_back(0);
+			text("COMM");
+			big(variant < 2 ? 18 : 24, 4);
+			big(2, 2);
+			big(frames, 4);
+			big(bytes * 8, 2);
+			big(0x400E, 2);
+			big(0xAC440000u, 4);
+			big(0, 4);
+			if (variant >= 2)
+			{
+				text(type);
+				big(0, 2);
+			}
+			text("SSND");
+			big(8 + frames * bytes * 2, 4);
+			big(0, 4);
+			big(0, 4);
+			for (int i = 0; i < frames * 2; i++)
+			{
+				const float value = 0.5f * (float)std::sin((i / 2) * 6.283185307 * 441.0 / 44100.0);
+				if (variant == 3)
+				{
+					uint32_t raw;
+					std::memcpy(&raw, &value, 4);
+					big(raw, 4);
+				}
+				else if (variant == 1) big((uint32_t)(int32_t)(value * 8388607.0f) & 0xFFFFFF, 3);
+				else if (variant == 2) put16(aiff, (uint16_t)(int16_t)(value * 32767.0f));
+				else big((uint32_t)(int32_t)(value * 32767.0f) & 0xFFFF, 2);
+			}
+			const char* aiffPath = "/tmp/hxminiaudio_codec_test.aiff";
+			FILE* file = std::fopen(aiffPath, "wb");
+			if (file == NULL) continue;
+			std::fwrite(aiff.data(), 1, aiff.size(), file);
+			std::fclose(file);
+			double info[4] = {0, 0, 0, 0};
+			expect(hxminiaudio::codecInfo(aiffPath, info), "aiff info");
+			expect(info[0] == 2 && info[1] == 44100 && std::fabs(info[2] - 100.0) < 0.01, "aiff format");
+			float low[10];
+			float high[10];
+			double stats[16];
+			expect(hxminiaudio::fileAnalyze(aiffPath, low, high, 10, stats) == frames, "aiff frames");
+			expect(std::fabs(high[3] - 0.5f) < 0.01f && std::fabs(low[3] + 0.5f) < 0.01f, "aiff samples");
+			const int fromFile = hxminiaudio::soundLoadFileEx(aiffPath, false, -1);
+			const int streamed = hxminiaudio::soundLoadFileEx(aiffPath, true, -1);
+			const int fromMemory = hxminiaudio::soundLoadMemory(aiff.data(), (int)aiff.size());
+			expect(fromFile >= 0 && streamed >= 0 && fromMemory >= 0, "aiff loads from a file, a stream and memory");
+			expect(std::fabs(hxminiaudio::soundGetLength(fromFile) - 100.0) < 1.0 && std::fabs(hxminiaudio::soundGetLength(fromMemory) - 100.0) < 1.0, "aiff length");
+			hxminiaudio::soundRelease(fromFile);
+			hxminiaudio::soundRelease(streamed);
+			hxminiaudio::soundRelease(fromMemory);
+			std::remove(aiffPath);
+		}
+		expect(hxminiaudio::codecSupports(1) && !hxminiaudio::codecSupports(0) && !hxminiaudio::codecSupports(99), "codec support");
+		unsigned char broken[64] = {0, 0, 0, 24, 'f', 't', 'y', 'p', 'M', '4', 'A', ' '};
+		expect(hxminiaudio::soundLoadMemory(broken, 64) < 0, "broken m4a is refused");
+		hxminiaudio::engineShutdown();
+		hxminiaudio::engineSetBackends("");
+	}
+
 	return failures == 0 ? 0 : 1;
 }

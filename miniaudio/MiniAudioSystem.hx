@@ -46,6 +46,17 @@ class MiniAudioSystem
 	 */
 	public static var bluetoothLatency:Float = 180;
 
+	public static var performanceHint(get, never):Bool;
+
+	static function get_performanceHint():Bool
+	{
+		#if cpp
+		return MiniAudioNative.engineHintActive();
+		#else
+		return false;
+		#end
+	}
+
 	/**
 	 * Called with the new route when the output changes, such as headphones plugged in or Bluetooth connected.
 	 */
