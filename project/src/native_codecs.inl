@@ -184,7 +184,7 @@ namespace
 			size_t done = 0;
 			while (done < frames)
 			{
-				const size_t part = std::min(frames - done, (size_t)4096);
+				const size_t part = (std::min)(frames - done, (size_t)4096);
 				scratch.resize(part * frameBytes);
 				size_t got = 0;
 				onRead(user, scratch.data(), scratch.size(), &got);
@@ -263,7 +263,7 @@ namespace
 					synced = true;
 					skip = target > start ? target - start : 0;
 				}
-				const ma_int64 dropped = std::min(skip, frames);
+				const ma_int64 dropped = (std::min)(skip, frames);
 				skip -= dropped;
 				blockCursor = (size_t)dropped * channels;
 				if (dropped < frames) return true;
@@ -295,7 +295,7 @@ namespace
 			{
 				if (blockCursor >= block.size() && !fill()) break;
 				const size_t ready = (block.size() - blockCursor) / channels;
-				const size_t part = std::min(ready, frames - done);
+				const size_t part = (std::min)(ready, frames - done);
 				memcpy(samples + done * channels, block.data() + blockCursor, part * channels * sizeof(float));
 				blockCursor += part * channels;
 				done += part;
@@ -415,7 +415,7 @@ namespace
 		{
 			PlatformCodec* self = (PlatformCodec*)user;
 			if (offset < 0 || (size_t)offset >= self->bytes.size()) return -1;
-			const size_t part = std::min(size, self->bytes.size() - (size_t)offset);
+			const size_t part = (std::min)(size, self->bytes.size() - (size_t)offset);
 			memcpy(buffer, self->bytes.data() + offset, part);
 			return (ssize_t)part;
 		}
@@ -676,7 +676,7 @@ namespace
 			*actual = 0;
 			if (position < 0) return kAudioFilePositionError;
 			if ((size_t)position >= self->bytes.size()) return kAudioFileEndOfFileError;
-			const size_t part = std::min((size_t)wanted, self->bytes.size() - (size_t)position);
+			const size_t part = (std::min)((size_t)wanted, self->bytes.size() - (size_t)position);
 			memcpy(buffer, self->bytes.data() + position, part);
 			*actual = (UInt32)part;
 			return noErr;
@@ -769,7 +769,7 @@ namespace
 			size_t done = 0;
 			while (done < frames)
 			{
-				UInt32 part = (UInt32)std::min(frames - done, (size_t)8192);
+				UInt32 part = (UInt32)(std::min)(frames - done, (size_t)8192);
 				AudioBufferList list;
 				list.mNumberBuffers = 1;
 				list.mBuffers[0].mNumberChannels = channels;
