@@ -52,6 +52,7 @@ using namespace hxminiaudio_vorbis;
 
 #include "native_codecs.inl"
 #include "native_performance.inl"
+#include "native_flac.inl"
 
 namespace
 {
@@ -1511,7 +1512,7 @@ namespace
 	ma_engine engine;
 	MeterNode masterMeter;
 	Tap masterTap;
-	ma_encoder encoder;
+	AudioWriter encoder;
 	bool encoderActive = false;
 	ma_uint64 recordedFrames = 0;
 	std::vector<short> recordScratch;
@@ -2138,6 +2139,13 @@ namespace
 		masterTap.dropped.store(0);
 	}
 
+	short toShort(float value)
+	{
+		const float scaled = value * 32768.0f;
+		if (!(scaled < 32767.0f)) return scaled != scaled ? 0 : 32767;
+		return scaled <= -32768.0f ? -32768 : (short)lrintf(scaled);
+	}
+
 	void drainRecording()
 	{
 		if (!encoderActive || masterTap.ring == NULL) return;
@@ -2150,14 +2158,9 @@ namespace
 		if (recordScratch.size() < samples) recordScratch.resize(samples);
 		for (size_t i = 0; i < samples; i++)
 		{
-			float value = masterTap.ring[(tail + i) % masterTap.ringCapacity];
-			if (value > 1.0f) value = 1.0f;
-			if (value < -1.0f) value = -1.0f;
-			recordScratch[i] = (short)(value * 32767.0f);
+			recordScratch[i] = toShort(masterTap.ring[(tail + i) % masterTap.ringCapacity]);
 		}
-		ma_uint64 written = 0;
-		ma_encoder_write_pcm_frames(&encoder, recordScratch.data(), samples / channels, &written);
-		recordedFrames += written;
+		recordedFrames += encoder.write(recordScratch.data(), samples / channels);
 		masterTap.ringTail.store(tail + samples, std::memory_order_release);
 	}
 
@@ -3847,12 +3850,11 @@ namespace hxminiaudio
 		return true;
 	}
 
-	ma_int64 writeWav(const char* path, const float* data, ma_uint64 frames, ma_uint32 channels, ma_uint32 sampleRate)
+	ma_int64 writeAudio(const char* path, const float* data, ma_uint64 frames, ma_uint32 channels, ma_uint32 sampleRate)
 	{
 		if (path == NULL || channels == 0 || sampleRate == 0) return -1;
-		ma_encoder_config config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_s16, channels, sampleRate);
-		ma_encoder encoder;
-		if (ma_encoder_init_file(path, &config, &encoder) != MA_SUCCESS) return -1;
+		std::unique_ptr<AudioWriter> writer(new AudioWriter());
+		if (!writer->open(path, channels, sampleRate)) return -1;
 		const ma_uint64 chunk = 4096;
 		std::vector<ma_int16> scratch((size_t)chunk * channels);
 		ma_uint64 done = 0;
@@ -3862,17 +3864,13 @@ namespace hxminiaudio
 			const float* source = data + (size_t)done * channels;
 			for (ma_uint64 i = 0; i < count * channels; i++)
 			{
-				float value = source[i];
-				if (value > 1.0f) value = 1.0f;
-				else if (value < -1.0f) value = -1.0f;
-				scratch[(size_t)i] = (ma_int16)lrintf(value * 32767.0f);
+				scratch[(size_t)i] = toShort(source[i]);
 			}
-			ma_uint64 written = 0;
-			if (ma_encoder_write_pcm_frames(&encoder, scratch.data(), count, &written) != MA_SUCCESS) break;
+			ma_uint64 written = writer->write(scratch.data(), count);
 			done += written;
 			if (written < count) break;
 		}
-		ma_encoder_uninit(&encoder);
+		writer->close();
 		return (ma_int64)done;
 	}
 
@@ -3958,7 +3956,7 @@ namespace hxminiaudio
 			}
 		}
 		if (normalizeDb < 0.0f) normalizeTo(mix, normalizeDb);
-		ma_int64 written = writeWav(outPath, mix.data(), total, outChannels, rate);
+		ma_int64 written = writeAudio(outPath, mix.data(), total, outChannels, rate);
 		return written < 0 ? -1 : (double)written * 1000.0 / rate;
 	}
 
@@ -3995,7 +3993,7 @@ namespace hxminiaudio
 		ma_uint32 rate = 0;
 		ma_uint32 count = 0;
 		if (!decodeAll(inPath, sampleRate > 0 ? (ma_uint32)sampleRate : 0, channels > 0 ? (ma_uint32)channels : 0, data, &rate, &count)) return -1;
-		ma_int64 written = writeWav(outPath, data.data(), data.size() / count, count, rate);
+		ma_int64 written = writeAudio(outPath, data.data(), data.size() / count, count, rate);
 		return written < 0 ? -1 : (double)written * 1000.0 / rate;
 	}
 
@@ -4009,7 +4007,7 @@ namespace hxminiaudio
 		for (ma_uint64 a = 0, b = frames > 0 ? frames - 1 : 0; a < b; a++, b--)
 			for (ma_uint32 c = 0; c < count; c++)
 				std::swap(data[(size_t)a * count + c], data[(size_t)b * count + c]);
-		ma_int64 written = writeWav(outPath, data.data(), frames, count, rate);
+		ma_int64 written = writeAudio(outPath, data.data(), frames, count, rate);
 		return written < 0 ? -1 : (double)written * 1000.0 / rate;
 	}
 
@@ -4036,7 +4034,7 @@ namespace hxminiaudio
 		for (ma_uint64 frame = 0; frame < fadeOut; frame++)
 			for (ma_uint32 c = 0; c < count; c++)
 				start[(size_t)(length - 1 - frame) * count + c] *= (float)frame / (float)fadeOut;
-		ma_int64 written = writeWav(outPath, start, length, count, rate);
+		ma_int64 written = writeAudio(outPath, start, length, count, rate);
 		return written < 0 ? -1 : (double)written * 1000.0 / rate;
 	}
 
@@ -4158,8 +4156,7 @@ namespace hxminiaudio
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		if (path == NULL || !engineActive || !masterMeterActive || masterTap.ring == NULL) return false;
 		recordStop();
-		ma_encoder_config config = ma_encoder_config_init(ma_encoding_format_wav, ma_format_s16, ma_engine_get_channels(&engine), ma_engine_get_sample_rate(&engine));
-		if (ma_encoder_init_file(path, &config, &encoder) != MA_SUCCESS) return false;
+		if (!encoder.open(path, ma_engine_get_channels(&engine), ma_engine_get_sample_rate(&engine))) return false;
 		encoderActive = true;
 		recordedFrames = 0;
 		masterTap.dropped.store(0);
@@ -4174,7 +4171,7 @@ namespace hxminiaudio
 		if (!encoderActive) return 0;
 		masterTap.recording.store(false, std::memory_order_release);
 		drainRecording();
-		ma_encoder_uninit(&encoder);
+		encoder.close();
 		encoderActive = false;
 		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
 		return rate > 0 ? (double)recordedFrames * 1000.0 / rate : 0;
@@ -4306,7 +4303,7 @@ namespace
 	bool captureContextActive = false;
 	ma_device captureDevice;
 	bool captureDeviceActive = false;
-	ma_encoder captureEncoder;
+	AudioWriter captureEncoder;
 	std::atomic<bool> captureWriting(false);
 	std::atomic<float> capturePeakValue(0.0f);
 	std::atomic<ma_uint64> capturedFrames(0);
@@ -4368,7 +4365,7 @@ namespace
 		{
 			ma_uint32 chunk = frameCount - done < CAPTURE_CHUNK ? frameCount - done : CAPTURE_CHUNK;
 			ma_pcm_f32_to_s16(captureScratch.data(), samples + (size_t)done * channels, (ma_uint64)chunk * channels, ma_dither_mode_none);
-			ma_encoder_write_pcm_frames(&captureEncoder, captureScratch.data(), chunk, NULL);
+			captureEncoder.write(captureScratch.data(), chunk);
 			done += chunk;
 		}
 		capturedFrames.fetch_add(frameCount, std::memory_order_relaxed);
@@ -4428,8 +4425,7 @@ namespace hxminiaudio
 		if (path != NULL && path[0] != '\0')
 		{
 			captureScratch.assign((size_t)CAPTURE_CHUNK * captureDevice.capture.channels, 0);
-			ma_encoder_config encoderConfig = ma_encoder_config_init(ma_encoding_format_wav, ma_format_s16, captureDevice.capture.channels, captureDevice.sampleRate);
-			if (ma_encoder_init_file(path, &encoderConfig, &captureEncoder) != MA_SUCCESS)
+			if (!captureEncoder.open(path, captureDevice.capture.channels, captureDevice.sampleRate))
 			{
 				ma_device_uninit(&captureDevice);
 				captureDeviceActive = false;
@@ -4454,7 +4450,7 @@ namespace hxminiaudio
 		ma_device_uninit(&captureDevice);
 		captureDeviceActive = false;
 		bool writing = captureWriting.exchange(false);
-		if (writing) ma_encoder_uninit(&captureEncoder);
+		if (writing) captureEncoder.close();
 		capturePeakValue.store(0.0f);
 		return rate > 0 ? (double)capturedFrames.load() * 1000.0 / rate : 0;
 	}
@@ -5506,7 +5502,7 @@ namespace hxminiaudio
 		if (stats[5] + gain > truePeakDb) gain = truePeakDb - stats[5];
 		float factor = (float)std::pow(10.0, gain / 20.0);
 		for (float& sample : data) sample *= factor;
-		if (writeWav(outPath, data.data(), data.size() / channels, channels, rate) < 0) return -1000;
+		if (writeAudio(outPath, data.data(), data.size() / channels, channels, rate) < 0) return -1000;
 		return gain;
 	}
 

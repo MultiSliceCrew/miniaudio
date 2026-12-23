@@ -82,7 +82,19 @@ static std::vector<float> stereoSine(int rate, int frames, float amplitude, floa
 	return data;
 }
 
-static bool fileExists(const char* path)
+static std::vector<unsigned char> readFile(const char* path)
+{
+	std::vector<unsigned char> data;
+	FILE* file = std::fopen(path, "rb");
+	if (file == NULL) return data;
+	unsigned char block[4096];
+	size_t count;
+	while ((count = std::fread(block, 1, sizeof(block), file)) > 0) data.insert(data.end(), block, block + count);
+	std::fclose(file);
+	return data;
+}
+
+bool fileExists(const char* path)
 {
 	FILE* file = std::fopen(path, "rb");
 	if (file == NULL) return false;
@@ -370,6 +382,12 @@ static void testEffectsAndRender(int rate, const std::vector<unsigned char>& wav
 	expect(std::fabs(trimmed - 50.0) < 1.0, "trim length");
 	expect(hxminiaudio::fileTrim(source, "/tmp/hxma_none.wav", 80.0, 20.0, 0, 0) < 0, "trim rejects empty range");
 	expect(hxminiaudio::fileConvert("/nonexistent.ogg", "/tmp/x.wav", 0, 0) < 0, "convert missing file");
+
+	expect(hxminiaudio::fileConvert("/tmp/hxma_mix.wav", "/tmp/hxma_mix.flac", 0, 0) > 0, "flac writes");
+	expect(hxminiaudio::fileConvert("/tmp/hxma_mix.flac", "/tmp/hxma_back.wav", 0, 0) > 0, "flac reads back");
+	std::vector<unsigned char> original = readFile("/tmp/hxma_mix.wav");
+	expect(original.size() > 1000 && original == readFile("/tmp/hxma_back.wav"), "flac keeps every sample");
+	expect(readFile("/tmp/hxma_mix.flac").size() < original.size(), "flac is smaller than wav");
 
 	if (ogg != NULL && fileExists(ogg))
 	{

@@ -148,6 +148,7 @@ class MiniAudio
 			while (i-- > 0)
 				if (!trackedGroups[i].updateFade(now)) trackedGroups.splice(i, 1);
 		}
+		MiniAudioTransition.update();
 		if (delayed.length > 0)
 		{
 			var now:Float = haxe.Timer.stamp() * 1000;

@@ -284,6 +284,16 @@ MiniAudioRender.reverse('scratch.ogg', 'scratch-reversed.wav');
 MiniAudioRender.trim('song.ogg', 'preview.wav', 30000, 45000, 500, 1500);
 ```
 
+A path that ends in `.flac` writes a FLAC file, about half the size of the WAV with the same samples. It works for `startRecording` and the microphone too.
+
+Changing songs on the beat:
+
+```haxe
+MiniAudioTransition.start(menuMusic, songPreview, {bpm: 102}, {bpm: 110, offset: 240}, {beats: 8});
+```
+
+The preview starts on the next bar of the menu music, at its tempo, and goes back to its own speed after the crossfade.
+
 Render through a group that isn't playing, since the offline pass shares its effect state.
 
 With Lime, `MiniAudio.update()` runs every frame and the device follows the window focus. Set `MiniAudio.autoUpdate` or `MiniAudio.autoSuspend` to `false` to drive them yourself. Without Lime, call `MiniAudio.update()` from your loop.

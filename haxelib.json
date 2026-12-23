@@ -11,8 +11,8 @@
 		"native"
 	],
 	"description": "Haxe/C++ bindings for miniaudio with OGG, MP3, FLAC and WAV decoding, sound groups, fades, delayed playback, loop points, metering, spectrum analysis, recording, generators, 3D sound, microphone input, cues, playlists, beat detection, dynamics, chorus, time stretching, pitch shifting, synced stems, push streams, async loading, a parametric equalizer, offline rendering and focus handling.",
-	"version": "1.14.0",
-	"releasenote": "M4A, AAC, Opus and more through the system decoders, AIFF, file info and Android performance hints",
+	"version": "1.15.0",
+	"releasenote": "FLAC writing, song transitions on the beat and exact 16 bit conversions",
 	"classPath": "",
 	"contributors": [
 		"Brenninho"

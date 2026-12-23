@@ -1,6 +1,13 @@
 Changelog
 =========
 
+1.15.0
+------
+
+- Renders, conversions, engine recordings and microphone takes are written as FLAC when the path ends in `.flac`, with an encoder of its own: linear prediction, mid/side stereo and an MD5 of the sound. Songs take about half of a WAV without losing anything, and two minutes take about half a second.
+- `MiniAudioTransition` changes from one song to another on the beat: the new song starts on the next bar of the old one, both cross over a number of beats and the new one can follow the tempo of the old one and slide back to its own. `nextBeat` and `tempoRatio` do the math alone.
+- Converting a 16 bit file keeps every sample as it was. Samples used to be scaled by 32767 instead of 32768 when they were written.
+
 1.14.0
 ------
 
