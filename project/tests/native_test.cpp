@@ -454,6 +454,19 @@ int main(int argc, char** argv)
 	expect(hxminiaudio::deviceSelected() == -1, "default device selected");
 	expect(hxminiaudio::deviceChangeCount() == changes + 2, "device changes counted");
 	expect(!hxminiaudio::deviceSelect(999), "invalid device rejected");
+	{
+		int id = hxminiaudio::soundCreateTone(0, 440, 0.2f, -1);
+		hxminiaudio::soundPlay(id);
+		std::this_thread::sleep_for(std::chrono::milliseconds(60));
+		const double before = hxminiaudio::engineTime();
+		expect(hxminiaudio::deviceSetPeriod(32), "the period changes while a sound plays");
+		expect(std::fabs(hxminiaudio::playbackPeriod() - 32.0) < 6.0, "the new period is used");
+		std::this_thread::sleep_for(std::chrono::milliseconds(200));
+		expect(hxminiaudio::engineTime() > before + 60, "the engine goes on after changing the period");
+		expect(hxminiaudio::soundIsPlaying(id), "the sound keeps playing after changing the period");
+		expect(hxminiaudio::deviceSetPeriod(0), "the period goes back to the one of the system");
+		hxminiaudio::soundRelease(id);
+	}
 
 	const char* recordPath = "native_test_record.wav";
 	expect(hxminiaudio::recordStart(recordPath), "recording starts");

@@ -1138,6 +1138,7 @@ namespace
 		ma_decoder_config config = ma_decoder_config_init(format, channels, rate);
 		config.ppCustomBackendVTables = CODEC_BACKENDS;
 		config.customBackendCount = 1;
+		useBestResampler(&config.resampling);
 		return config;
 	}
 }

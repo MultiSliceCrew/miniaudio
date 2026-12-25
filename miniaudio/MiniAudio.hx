@@ -48,6 +48,13 @@ class MiniAudio
 	public static var exclusive(get, set):Bool;
 
 	/**
+	 * Converts sounds to the sample rate of the device, and changes their speed, with a windowed sinc instead of
+	 * linear interpolation. Songs at 44100 Hz sound cleaner on devices at 48000 Hz, which are most phones.
+	 * On by default. Set it before `init()`.
+	 */
+	public static var bestResampling(default, set):Bool = true;
+
+	/**
 	 * Whether the running device got the exclusive stream.
 	 */
 	public static var exclusiveActive(get, never):Bool;
@@ -148,6 +155,7 @@ class MiniAudio
 			while (i-- > 0)
 				if (!trackedGroups[i].updateFade(now)) trackedGroups.splice(i, 1);
 		}
+		MiniAudioStability.update();
 		MiniAudioTransition.update();
 		if (delayed.length > 0)
 		{
@@ -656,6 +664,14 @@ class MiniAudio
 		MiniAudioNative.engineSetExclusive(value);
 		#end
 		return value;
+	}
+
+	static function set_bestResampling(value:Bool):Bool
+	{
+		#if cpp
+		MiniAudioNative.engineSetBestResampling(value);
+		#end
+		return bestResampling = value;
 	}
 
 	static function get_exclusiveActive():Bool

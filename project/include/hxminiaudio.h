@@ -81,6 +81,7 @@ namespace hxminiaudio
 	int deviceSelected();
 	int deviceChangeCount();
 	bool deviceSelect(int index);
+	bool deviceSetPeriod(int milliseconds);
 
 	int engineSpectrum(float* out, int bands, float minFrequency, float maxFrequency);
 	int engineWaveform(float* out, int count);
@@ -183,6 +184,7 @@ namespace hxminiaudio
 	void engineSetCompactMemory(bool enabled);
 	bool engineCompactMemory();
 	void engineSetBackends(const char* names);
+	void engineSetBestResampling(bool enabled);
 	void engineSetExclusive(bool enabled);
 	bool engineExclusive();
 	void engineSetOutputOffset(double milliseconds);

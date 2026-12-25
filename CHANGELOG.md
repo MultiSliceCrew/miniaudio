@@ -1,6 +1,13 @@
 Changelog
 =========
 
+1.16.0
+------
+
+- Sounds are converted to the sample rate of the device with a windowed sinc of 48 or more points instead of linear interpolation. Most phones play at 48000 Hz and most songs are at 44100 Hz, and there the distortion of a 10 kHz tone goes from -20 dB to -106 dB. It also covers `pitch` and `speed` without `preservePitch`, streams, 16 bit sounds, `MiniAudioRender` and analysis. Sounds keep their exact length and position, a minute of stereo takes about 0.1 seconds to convert, and NEON and SSE2 do the work. `MiniAudio.bestResampling = false` before `init()` goes back to the old way.
+- `MiniAudioStability` grows the buffer of the device when the sound crackles (`enabled`, off by default), up to `maxPeriod`, and calls `onChange` so the game can save the size. `setPeriod` changes it by hand. Sounds keep playing from the same place.
+- A failed change of output device no longer leaves the engine without a way to open another one.
+
 1.15.0
 ------
 

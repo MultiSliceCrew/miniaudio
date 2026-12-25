@@ -10029,6 +10029,7 @@ struct ma_decoder
     ma_uint64 inputCacheCap;        /* The capacity of the input cache. */
     ma_uint64 inputCacheConsumed;   /* The number of frames that have been consumed in the cache. Used for determining the next valid frame. */
     ma_uint64 inputCacheRemaining;  /* The number of valid frames remaining in the cache. */
+    ma_uint64 resamplerTail;        /* hxminiaudio: silence still to be given to a custom resampler that looks ahead, so the last frames come out. */
     ma_allocation_callbacks allocationCallbacks;
     union
     {
@@ -63128,6 +63129,16 @@ MA_API ma_decoder_config ma_decoder_config_init_copy(const ma_decoder_config* pC
     return config;
 }
 
+/* hxminiaudio: how many frames a custom resampler needs after the end of the sound. */
+static ma_uint64 ma_decoder__get_resampler_tail(const ma_decoder* pDecoder)
+{
+    if (pDecoder->converter.hasResampler == MA_FALSE || pDecoder->converter.resampler.pBackendVTable == &g_ma_linear_resampler_vtable) {
+        return 0;
+    }
+
+    return ma_resampler_get_input_latency(&pDecoder->converter.resampler);
+}
+
 static ma_result ma_decoder__init_data_converter(ma_decoder* pDecoder, const ma_decoder_config* pConfig)
 {
     ma_result result;
@@ -63192,6 +63203,8 @@ static ma_result ma_decoder__init_data_converter(ma_decoder* pDecoder, const ma_
     if (result != MA_SUCCESS) {
         return result;
     }
+
+    pDecoder->resamplerTail = ma_decoder__get_resampler_tail(pDecoder);
 
     /*
     Now that we have the decoder we need to determine whether or not we need a heap-allocated cache. We'll
@@ -67713,6 +67726,13 @@ MA_API ma_result ma_decoder_read_pcm_frames(ma_decoder* pDecoder, void* pFramesO
                         if (result != MA_SUCCESS && result != MA_AT_END) {
                             break;
                         }
+
+                        /* hxminiaudio: a resampler that looks ahead still has frames to give after the last one of the sound. */
+                        if (framesReadThisIterationIn == 0 && pDecoder->resamplerTail > 0) {
+                            framesReadThisIterationIn = ma_min(framesToReadThisIterationIn, pDecoder->resamplerTail);
+                            pDecoder->resamplerTail -= framesReadThisIterationIn;
+                            ma_silence_pcm_frames(pIntermediaryBuffer, framesReadThisIterationIn, internalFormat, internalChannels);
+                        }
                     } else {
                         framesReadThisIterationIn = 0;
                         pIntermediaryBuffer[0] = 0; /* <-- This is just to silence a static analysis warning. */
@@ -67788,6 +67808,7 @@ MA_API ma_result ma_decoder_seek_to_pcm_frame(ma_decoder* pDecoder, ma_uint64 fr
 
             /* Reset the data converter so that any cached data in the resampler is cleared. */
             ma_data_converter_reset(&pDecoder->converter);
+            pDecoder->resamplerTail = ma_decoder__get_resampler_tail(pDecoder);
         }
 
         return result;

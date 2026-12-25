@@ -45,6 +45,8 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - `MiniAudioFormat` detection from file headers and `MiniAudioArchive` for sounds inside zip files.
 - Convolution reverb from impulse responses or a generated room, a ten band graphic equalizer and a lookahead limiter.
 - `MiniAudioMusic`: EBU R128 loudness and normalization, key (with Camelot codes), tempo with the first beat, and silence trimming.
+- Clean sample rate conversion (windowed sinc) for songs whose rate is not the one of the device, and for speed changes. `MiniAudio.bestResampling` turns it off.
+- `MiniAudioStability`: a bigger buffer when the sound crackles, without stopping what is playing, so every device gets the smallest delay it can handle.
 - `MiniAudioCodecs`: M4A, AAC, Opus, AMR, WMA and more through the decoder of the system (MediaCodec, AudioToolbox, Media Foundation), and AIFF everywhere.
 - `MiniAudioSystem`: output route, system latency, volume, silent mode, interruptions and route latency compensation on phones.
 

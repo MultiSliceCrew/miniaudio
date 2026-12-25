@@ -50,6 +50,7 @@ using namespace hxminiaudio_vorbis;
 #include <thread>
 #include <vector>
 
+#include "native_resampler.inl"
 #include "native_codecs.inl"
 #include "native_performance.inl"
 #include "native_flac.inl"
@@ -2277,6 +2278,7 @@ namespace
 
 		resetCallbackStats();
 		lastOutputTime = -1.0;
+		prepareResampler();
 		if (!resourceManagerActive && (compactMemory.load() || deviceActive))
 		{
 			ma_resource_manager_config managerConfig = ma_resource_manager_config_init();
@@ -2285,6 +2287,7 @@ namespace
 			managerConfig.decodedSampleRate = compactMemory.load() ? 0 : device.sampleRate;
 			managerConfig.ppCustomDecodingBackendVTables = CODEC_BACKENDS;
 			managerConfig.customDecodingBackendCount = 1;
+			useBestResampler(&managerConfig.resampling);
 			resourceManagerActive = ma_resource_manager_init(&managerConfig, &resourceManager) == MA_SUCCESS;
 		}
 
@@ -2293,6 +2296,7 @@ namespace
 			ma_engine_config config = ma_engine_config_init();
 			config.pDevice = &device;
 			if (resourceManagerActive) config.pResourceManager = &resourceManager;
+			useBestResampler(&config.pitchResampling);
 			if (ma_engine_init(&config, &engine) == MA_SUCCESS)
 			{
 				engineActive = true;
@@ -2313,6 +2317,8 @@ namespace
 		{
 			ma_engine_config config = ma_engine_config_init();
 			if (resourceManagerActive) config.pResourceManager = &resourceManager;
+			useBestResampler(&config.resourceManagerResampling);
+			useBestResampler(&config.pitchResampling);
 			if (sampleRate > 0) config.sampleRate = (ma_uint32)sampleRate;
 			if (periodMilliseconds > 0) config.periodSizeInMilliseconds = (ma_uint32)periodMilliseconds;
 			engineActive = ma_engine_init(&config, &engine) == MA_SUCCESS;
@@ -4048,10 +4054,9 @@ namespace hxminiaudio
 		return deviceChanges.load();
 	}
 
-	bool deviceSelect(int index)
+	static bool openDevice(int index)
 	{
-		std::lock_guard<std::recursive_mutex> guard(lock);
-		if (!engineActive || !deviceActive || !contextActive) return false;
+		if (!engineActive || !contextActive) return false;
 		ma_device_info* infos = NULL;
 		ma_uint32 count = 0;
 		if (ma_context_get_devices(&context, &infos, &count, NULL, NULL) != MA_SUCCESS) return false;
@@ -4062,31 +4067,49 @@ namespace hxminiaudio
 		ma_uint32 rate = ma_engine_get_sample_rate(&engine);
 		ma_uint32 channels = ma_engine_get_channels(&engine);
 
-		ma_device_stop(&device);
-		ma_device_uninit(&device);
+		if (deviceActive)
+		{
+			ma_device_stop(&device);
+			ma_device_uninit(&device);
+			deviceActive = false;
+		}
 
 		ma_device_config config = playbackConfig(rate, channels, index >= 0 ? &id : NULL);
 		bool ok = ma_device_init(&context, &config, &device) == MA_SUCCESS;
 		if (!ok && index >= 0)
 		{
 			config = playbackConfig(rate, channels, NULL);
-			if (ma_device_init(&context, &config, &device) != MA_SUCCESS)
-			{
-				deviceActive = false;
-				return false;
-			}
+			if (ma_device_init(&context, &config, &device) != MA_SUCCESS) return false;
 			index = -1;
 		}
-		else if (!ok)
-		{
-			deviceActive = false;
-			return false;
-		}
+		else if (!ok) return false;
 
+		deviceActive = true;
 		selectedDevice = index;
+		callbackLastStart.store(0.0);
 		if (!suspended) ma_device_start(&device);
-		deviceChanges.fetch_add(1);
 		return ok;
+	}
+
+	bool deviceSelect(int index)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		const bool ok = openDevice(index);
+		if (ok) deviceChanges.fetch_add(1);
+		return ok;
+	}
+
+	bool deviceSetPeriod(int milliseconds)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		if (!engineActive || !deviceActive || !contextActive) return false;
+		if (milliseconds < 0) milliseconds = 0;
+		if (milliseconds == devicePeriod) return true;
+		const int previous = devicePeriod;
+		devicePeriod = milliseconds;
+		if (openDevice(selectedDevice)) return true;
+		devicePeriod = previous;
+		return openDevice(selectedDevice);
 	}
 
 	int engineSpectrum(float* out, int bands, float minFrequency, float maxFrequency)
@@ -4957,6 +4980,11 @@ namespace hxminiaudio
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		backendPreference = names != NULL ? names : "";
+	}
+
+	void engineSetBestResampling(bool enabled)
+	{
+		bestResampling.store(enabled);
 	}
 
 	void engineSetExclusive(bool enabled)

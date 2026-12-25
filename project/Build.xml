@@ -12,6 +12,7 @@
 		<depend name="${this_dir}/src/native_codecs.inl"/>
 		<depend name="${this_dir}/src/native_flac.inl"/>
 		<depend name="${this_dir}/src/native_performance.inl"/>
+		<depend name="${this_dir}/src/native_resampler.inl"/>
 		<file name="src/hxminiaudio.cpp" unless="iphone"/>
 		<file name="src/hxminiaudio.mm" if="iphone"/>
 	</files>

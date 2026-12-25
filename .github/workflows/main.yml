@@ -45,6 +45,8 @@ jobs:
         run: |
           g++ -std=c++17 -O1 -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -Iproject/include project/tests/native_test.cpp project/src/hxminiaudio.cpp -lpthread -ldl -lm -o native_test
           ./native_test
+          g++ -std=c++17 -O2 -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -Iproject/include project/tests/resampler_test.cpp -lpthread -ldl -lm -o resampler_test
+          ./resampler_test
 
   Android:
     runs-on: ubuntu-latest

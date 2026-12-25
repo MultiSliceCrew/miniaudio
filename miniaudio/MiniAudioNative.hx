@@ -74,6 +74,7 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::deviceIsDefault') static function deviceIsDefault(index:Int):Bool;
 	@:native('::hxminiaudio::deviceSelected') static function deviceSelected():Int;
 	@:native('::hxminiaudio::deviceChangeCount') static function deviceChangeCount():Int;
+	@:native('::hxminiaudio::deviceSetPeriod') static function deviceSetPeriod(milliseconds:Int):Bool;
 	@:native('::hxminiaudio::deviceSelect') static function deviceSelect(index:Int):Bool;
 	@:native('::hxminiaudio::engineSpectrum') static function engineSpectrum(out:cpp.RawPointer<cpp.Float32>, bands:Int, minFrequency:cpp.Float32, maxFrequency:cpp.Float32):Int;
 	@:native('::hxminiaudio::engineWaveform') static function engineWaveform(out:cpp.RawPointer<cpp.Float32>, count:Int):Int;
@@ -163,6 +164,7 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::engineSetCompactMemory') static function engineSetCompactMemory(enabled:Bool):Void;
 	@:native('::hxminiaudio::engineCompactMemory') static function engineCompactMemory():Bool;
 	@:native('::hxminiaudio::engineSetBackends') static function engineSetBackends(names:cpp.ConstCharStar):Void;
+	@:native('::hxminiaudio::engineSetBestResampling') static function engineSetBestResampling(enabled:Bool):Void;
 	@:native('::hxminiaudio::engineSetExclusive') static function engineSetExclusive(enabled:Bool):Void;
 	@:native('::hxminiaudio::engineExclusive') static function engineExclusive():Bool;
 	@:native('::hxminiaudio::engineSetOutputOffset') static function engineSetOutputOffset(milliseconds:Float):Void;
