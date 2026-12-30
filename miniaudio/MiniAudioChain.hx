@@ -46,7 +46,7 @@ class MiniAudioChain
 	}
 
 	#if cpp
-	public inline function process(data:cpp.RawPointer<cpp.Float32>, frames:Int):Bool
+	public extern inline function process(data:cpp.RawPointer<cpp.Float32>, frames:Int):Bool
 	{
 		return id < -1 && MiniAudioNative.chainProcess(id, data, frames);
 	}
