@@ -60,6 +60,7 @@ class MiniAudioEffects
 
 	@:allow(miniaudio.MiniAudio)
 	@:allow(miniaudio.MiniAudioGroup)
+	@:allow(miniaudio.MiniAudioChain)
 	function new(target:Int)
 	{
 		this.target = target;

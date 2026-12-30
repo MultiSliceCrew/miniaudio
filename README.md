@@ -48,6 +48,8 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - Clean sample rate conversion (windowed sinc) for songs whose rate is not the one of the device, and for speed changes. `MiniAudio.bestResampling` turns it off.
 - `MiniAudioStability`: a bigger buffer when the sound crackles, without stopping what is playing, so every device gets the smallest delay it can handle.
 - `MiniAudioCodecs`: M4A, AAC, Opus, AMR, WMA and more through the decoder of the system (MediaCodec, AudioToolbox, Media Foundation), and AIFF everywhere.
+- `MiniAudioChain`: the effects of the library on sound that another engine plays, with the volume kept and a mix that moves without clicks.
+- `MiniAudioProfile`: 20 named sounds (hall, club, street, vinyl, pixel, haunted, radio and more), read from JSON, blended, picked for a song with `match` and adjusted to it with `tailor`, using what `MiniAudioTone` measures.
 - `MiniAudioSystem`: output route, system latency, volume, silent mode, interruptions and route latency compensation on phones.
 
 ## Platforms
@@ -121,6 +123,27 @@ var milliseconds:Float = MiniAudio.stopRecording();
 ```
 
 `spectrum` returns values from 0 to 1 on a decibel scale (-60 dB to 0 dB), with bands spaced logarithmically between the two frequencies.
+
+A sound of its own for each song:
+
+```haxe
+var tone:MiniAudioTone = MiniAudioTone.fromPcm(pcm, 16, 2, 44100);
+var profile:MiniAudioProfile = MiniAudioProfile.match(tone).tailor(tone);
+profile.apply(music.effects);
+
+MiniAudioProfile.register(new MiniAudioProfile('basement', {low: 4, lowPass: 6000, reverbRoom: 0.4, reverbWet: 0.25}));
+MiniAudioProfile.get('basement').blend(MiniAudioProfile.get('hall'), 0.5).apply(music.effects);
+```
+
+Effects on the sound of another engine, one block at a time:
+
+```haxe
+var chain:MiniAudioChain = new MiniAudioChain(48000, 2);
+chain.apply(MiniAudioProfile.get('club'));
+chain.processBytes(floatSamples, frames);
+chain.setMix(0, 500);
+chain.release();
+```
 
 Generators and scheduling:
 

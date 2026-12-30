@@ -1623,16 +1623,11 @@ namespace
 		return rootOutput();
 	}
 
-	bool initEffects(EffectNode* effects, ma_node* output)
+	void resetEffects(EffectNode* effects, ma_uint32 channels, ma_uint32 sampleRate)
 	{
-		ma_uint32 channels = ma_engine_get_channels(&engine);
-		ma_node_config config = ma_node_config_init();
-		config.vtable = &effectVTable;
-		config.pInputChannels = &channels;
-		config.pOutputChannels = &channels;
 		effects->busy.clear();
 		effects->channels = channels;
-		effects->sampleRate = ma_engine_get_sample_rate(&engine);
+		effects->sampleRate = sampleRate;
 		effects->lpfReady = false;
 		effects->hpfReady = false;
 		effects->lpfOn = false;
@@ -1718,6 +1713,16 @@ namespace
 		effects->phaserCoefficient = 0.0f;
 		effects->phaserCounter = 0;
 		effects->active = false;
+	}
+
+	bool initEffects(EffectNode* effects, ma_node* output)
+	{
+		ma_uint32 channels = ma_engine_get_channels(&engine);
+		ma_node_config config = ma_node_config_init();
+		config.vtable = &effectVTable;
+		config.pInputChannels = &channels;
+		config.pOutputChannels = &channels;
+		resetEffects(effects, channels, ma_engine_get_sample_rate(&engine));
 		if (ma_node_init(ma_engine_get_node_graph(&engine), &config, NULL, effects) != MA_SUCCESS) return false;
 		ma_node_attach_output_bus(effects, 0, output, 0);
 		effects->active = true;
@@ -1734,10 +1739,8 @@ namespace
 		effects->busy.clear(std::memory_order_release);
 	}
 
-	void uninitEffects(EffectNode* effects)
+	void freeEffects(EffectNode* effects)
 	{
-		if (!effects->active) return;
-		ma_node_uninit(effects, NULL);
 		if (effects->lpfReady) ma_lpf_uninit(&effects->lpf, NULL);
 		if (effects->hpfReady) ma_hpf_uninit(&effects->hpf, NULL);
 		if (effects->echo != NULL) free(effects->echo);
@@ -1768,8 +1771,18 @@ namespace
 		effects->active = false;
 	}
 
+	void uninitEffects(EffectNode* effects)
+	{
+		if (!effects->active) return;
+		ma_node_uninit(effects, NULL);
+		freeEffects(effects);
+	}
+
+	EffectNode* findChainEffects(int id);
+
 	EffectNode* findEffects(int groupId)
 	{
+		if (groupId < -1) return findChainEffects(groupId);
 		if (groupId < 0) return masterEffectsActive ? &masterEffects : NULL;
 		Group* group = findGroup(groupId);
 		return group != NULL && group->hasEffects ? &group->effects : NULL;
@@ -5866,3 +5879,5 @@ namespace hxminiaudio
 #endif
 	}
 }
+
+#include "native_chain.inl"

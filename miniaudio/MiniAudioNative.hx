@@ -208,6 +208,14 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::codecEnabled') static function codecEnabled():Bool;
 	@:native('::hxminiaudio::codecSupports') static function codecSupports(kind:Int):Bool;
 	@:native('::hxminiaudio::codecInfo') static function codecInfo(path:cpp.ConstCharStar, out:cpp.RawPointer<Float>):Bool;
+	@:native('::hxminiaudio::chainCreate') static function chainCreate(sampleRate:Int, channels:Int):Int;
+	@:native('::hxminiaudio::chainRelease') static function chainRelease(id:Int):Void;
+	@:native('::hxminiaudio::chainExists') static function chainExists(id:Int):Bool;
+	@:native('::hxminiaudio::chainProcess') static function chainProcess(id:Int, data:cpp.RawPointer<cpp.Float32>, frames:Int):Bool;
+	@:native('::hxminiaudio::chainSetMix') static function chainSetMix(id:Int, mix:cpp.Float32, milliseconds:Float):Void;
+	@:native('::hxminiaudio::chainSetLevel') static function chainSetLevel(id:Int, on:Bool):Void;
+	@:native('::hxminiaudio::chainLevelGain') static function chainLevelGain(id:Int):cpp.Float32;
+	@:native('::hxminiaudio::toneAnalyze') static function toneAnalyze(data:cpp.RawConstPointer<cpp.UInt8>, size:Int, bits:Int, isFloat:Bool, channels:Int, sampleRate:Int, out:cpp.RawPointer<Float>):Bool;
 	@:native('::hxminiaudio::soundPlayingIds') static function soundPlayingIds(out:cpp.RawPointer<Int>, capacity:Int):Int;
 }
 #end

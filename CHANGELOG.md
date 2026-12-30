@@ -1,6 +1,14 @@
 Changelog
 =========
 
+1.17.0
+------
+
+- `MiniAudioChain`: every effect of the library on sound that something else plays. It takes blocks of float samples, so it works inside the audio of Lime, a video or a recording, without the engine of the library. It keeps the volume of the original whatever the effects do, moves between the original and the changed sound without clicks (`setMix`), and rounds off what goes over the limit. Eight effects at once take about 0.5% of a desktop core.
+- `MiniAudioProfile`: a whole sound with one name, such as `hall`, `club`, `street`, `vinyl`, `pixel`, `haunted` or `radio`. There are 20, profiles can be read from JSON and start from another one (`base`), `blend` mixes two, `register` adds more and `apply` puts one on a group, the master output or a chain.
+- `MiniAudioTone` measures how a sound is (bass, treble, width, punch and range) from raw samples in a few milliseconds. `MiniAudioProfile.match` picks the profile that suits it, and `tailor` adjusts a profile to it, so a song that already has a lot of bass gets less.
+- The Android test uses a current NDK. The old one could not make the library, so the test always failed.
+
 1.16.0
 ------
 

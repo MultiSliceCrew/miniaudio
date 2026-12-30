@@ -233,4 +233,14 @@ namespace hxminiaudio
 	bool codecEnabled();
 	bool codecSupports(int kind);
 	bool codecInfo(const char* path, double* out);
+
+	int chainCreate(int sampleRate, int channels);
+	void chainRelease(int id);
+	bool chainExists(int id);
+	bool chainProcess(int id, float* data, int frames);
+	void chainSetMix(int id, float mix, double milliseconds);
+	float chainGetMix(int id);
+	void chainSetLevel(int id, bool on);
+	float chainLevelGain(int id);
+	bool toneAnalyze(const unsigned char* data, int size, int bits, bool isFloat, int channels, int sampleRate, double* out);
 }

@@ -47,6 +47,8 @@ jobs:
           ./native_test
           g++ -std=c++17 -O2 -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -Iproject/include project/tests/resampler_test.cpp -lpthread -ldl -lm -o resampler_test
           ./resampler_test
+          g++ -std=c++17 -O2 -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -Iproject/include project/tests/chain_test.cpp project/src/hxminiaudio.cpp -lpthread -ldl -lm -o chain_test
+          ./chain_test
 
   Android:
     runs-on: ubuntu-latest
@@ -63,11 +65,12 @@ jobs:
         id: setup-ndk
         uses: nttld/setup-ndk@main
         with:
-          ndk-version: r21e
+          ndk-version: r29
 
       - name: Install Dependencies
         run: |
-          haxelib install hxcpp --quiet
+          haxelib git hxcpp https://github.com/MultiSliceCrew/hxcpp funkin --quiet
+          (cd "$(haxelib libpath hxcpp)/tools/hxcpp" && haxe compile.hxml)
           haxelib dev miniaudio .
 
       - name: Build Android
