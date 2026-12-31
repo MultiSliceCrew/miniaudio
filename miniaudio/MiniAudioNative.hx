@@ -164,6 +164,8 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::engineSetCompactMemory') static function engineSetCompactMemory(enabled:Bool):Void;
 	@:native('::hxminiaudio::engineCompactMemory') static function engineCompactMemory():Bool;
 	@:native('::hxminiaudio::engineSetBackends') static function engineSetBackends(names:cpp.ConstCharStar):Void;
+	@:native('::hxminiaudio::effectSetCenterCut') static function effectSetCenterCut(group:Int, amount:cpp.Float32, low:Float, high:Float):Void;
+	@:native('::hxminiaudio::engineSetSmooth') static function engineSetSmooth(enabled:Bool):Void;
 	@:native('::hxminiaudio::engineSetBestResampling') static function engineSetBestResampling(enabled:Bool):Void;
 	@:native('::hxminiaudio::engineSetExclusive') static function engineSetExclusive(enabled:Bool):Void;
 	@:native('::hxminiaudio::engineExclusive') static function engineExclusive():Bool;

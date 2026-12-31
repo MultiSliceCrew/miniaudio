@@ -76,13 +76,69 @@ namespace
 		std::atomic<ma_uint64> dropped;
 	};
 
+	const ma_uint32 JOIN_FRAMES = 128;
+	const ma_uint32 JOIN_CHANNELS = 2;
+
 	struct MeterNode
 	{
 		ma_node_base base;
 		std::atomic<float> peak;
 		std::atomic<float> rms;
 		Tap* tap;
+		std::atomic<int> joins;
+		int joinsDone;
+		ma_uint32 joined;
+		float last[JOIN_CHANNELS];
+		float from[JOIN_CHANNELS];
 	};
+
+	std::atomic<bool> smoothSounds(true);
+	std::atomic<float> leftover[JOIN_CHANNELS];
+	float leftoverNow[JOIN_CHANNELS] = {0.0f, 0.0f};
+
+	void joinFrames(MeterNode* self, float* frames, ma_uint32 count, ma_uint32 channels)
+	{
+		const int joins = self->joins.load(std::memory_order_acquire);
+		if (joins != self->joinsDone)
+		{
+			self->joinsDone = joins;
+			self->joined = 0;
+			for (ma_uint32 c = 0; c < channels; c++) self->from[c] = self->last[c];
+		}
+		for (ma_uint32 i = 0; i < count && self->joined < JOIN_FRAMES; i++)
+		{
+			const float place = (float)++self->joined / JOIN_FRAMES;
+			const float weight = place * place * (3.0f - 2.0f * place);
+			float* sample = frames + (size_t)i * channels;
+			for (ma_uint32 c = 0; c < channels; c++) sample[c] = self->from[c] + (sample[c] - self->from[c]) * weight;
+		}
+		if (count > 0)
+			for (ma_uint32 c = 0; c < channels; c++) self->last[c] = frames[(size_t)(count - 1) * channels + c];
+	}
+
+	void addLeftover(float* frames, ma_uint32 count, ma_uint32 channels, ma_uint32 sampleRate)
+	{
+		if (channels != JOIN_CHANNELS) return;
+		bool any = false;
+		for (ma_uint32 c = 0; c < channels; c++)
+		{
+			leftoverNow[c] += leftover[c].exchange(0.0f, std::memory_order_relaxed);
+			any = any || leftoverNow[c] != 0.0f;
+		}
+		if (!any) return;
+		const float decay = std::exp(-1.0f / (sampleRate * 0.0015f));
+		for (ma_uint32 i = 0; i < count; i++)
+			for (ma_uint32 c = 0; c < channels; c++)
+			{
+				float& sample = frames[(size_t)i * channels + c];
+				sample += leftoverNow[c];
+				if (sample > 1.0f) sample = 1.0f;
+				if (sample < -1.0f) sample = -1.0f;
+				leftoverNow[c] *= decay;
+			}
+		for (ma_uint32 c = 0; c < channels; c++)
+			if (std::fabs(leftoverNow[c]) < 1e-6f) leftoverNow[c] = 0.0f;
+	}
 
 	void tapWrite(Tap* tap, const float* frames, ma_uint32 count, ma_uint32 channels)
 	{
@@ -119,10 +175,11 @@ namespace
 		ma_uint32 samples = count * channels;
 		float peak = 0.0f;
 		double sum = 0.0;
+		if (output != input) memcpy(output, input, samples * sizeof(float));
+		if (channels <= JOIN_CHANNELS) joinFrames(self, output, count, channels);
 		for (ma_uint32 i = 0; i < samples; i++)
 		{
-			float value = input[i];
-			output[i] = value;
+			float value = output[i];
 			float magnitude = value < 0 ? -value : value;
 			if (magnitude > peak) peak = magnitude;
 			sum += (double)value * value;
@@ -136,7 +193,7 @@ namespace
 		*frameCountOut = count;
 	}
 
-	ma_node_vtable meterVTable = {meterProcess, NULL, 1, 1, 0};
+	ma_node_vtable meterVTable = {meterProcess, NULL, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING};
 
 	const ma_uint32 REVERB_COMBS = 4;
 	const ma_uint32 REVERB_ALLPASSES = 2;
@@ -905,6 +962,9 @@ namespace
 		float tremoloDepth;
 		double tremoloPhase;
 		float width;
+		float centerCut;
+		Biquad centerLow;
+		Biquad centerHigh;
 		Biquad bands[MAX_BANDS];
 		bool bandsOn;
 		bool gateOn;
@@ -1260,6 +1320,19 @@ namespace
 			}
 		}
 
+		if (self->centerCut > 0.0f && channels == 2)
+		{
+			for (ma_uint32 frame = 0; frame < count; frame++)
+			{
+				float* sample = output + (size_t)frame * 2;
+				const float center = (sample[0] + sample[1]) * 0.5f;
+				const float kept = biquadRun(self->centerLow, 0, center) + biquadRun(self->centerHigh, 0, center);
+				const float change = (kept - center) * self->centerCut;
+				sample[0] += change;
+				sample[1] += change;
+			}
+		}
+
 		if (self->convolver != NULL) convolverRun(self->convolver, output, count, channels);
 
 		if (self->gain != 1.0f)
@@ -1346,7 +1419,7 @@ namespace
 		self->busy.clear(std::memory_order_release);
 	}
 
-	ma_node_vtable effectVTable = {effectProcess, NULL, 1, 1, 0};
+	ma_node_vtable effectVTable = {effectProcess, NULL, 1, 1, MA_NODE_FLAG_CONTINUOUS_PROCESSING};
 
 	struct StretchNode
 	{
@@ -1672,6 +1745,9 @@ namespace
 		effects->tremoloDepth = 0.0f;
 		effects->tremoloPhase = 0.0;
 		effects->width = 1.0f;
+		effects->centerCut = 0.0f;
+		memset(&effects->centerLow, 0, sizeof(effects->centerLow));
+		memset(&effects->centerHigh, 0, sizeof(effects->centerHigh));
 		memset(effects->bands, 0, sizeof(effects->bands));
 		effects->bandsOn = false;
 		effects->gateOn = false;
@@ -1798,6 +1874,10 @@ namespace
 		meter->peak.store(0.0f);
 		meter->rms.store(0.0f);
 		meter->tap = NULL;
+		meter->joins.store(0);
+		meter->joinsDone = 0;
+		meter->joined = JOIN_FRAMES;
+		for (ma_uint32 c = 0; c < JOIN_CHANNELS; c++) meter->last[c] = meter->from[c] = 0.0f;
 		if (ma_node_init(ma_engine_get_node_graph(&engine), &config, NULL, meter) != MA_SUCCESS) return false;
 		ma_node_attach_output_bus(meter, 0, output, 0);
 		return true;
@@ -1809,6 +1889,42 @@ namespace
 		sound->group = group;
 		sound->hasMeter = meter && initMeter(&sound->meter, output);
 		ma_node_attach_output_bus(&sound->sound, 0, sound->hasMeter ? (ma_node*)&sound->meter : output, 0);
+		useExactRate(&sound->sound);
+	}
+
+	float groupLevel(int id)
+	{
+		Group* group = findGroup(id);
+		return group != NULL ? ma_sound_group_get_volume(&group->group) * ma_sound_group_get_current_fade_volume(&group->group) : 1.0f;
+	}
+
+	void joinSound(Sound* sound)
+	{
+		if (sound->hasMeter && smoothSounds.load(std::memory_order_relaxed)) sound->meter.joins.fetch_add(1, std::memory_order_acq_rel);
+	}
+
+	void settleVolume(Sound* sound)
+	{
+		ma_engine_node* node = &sound->sound.engineNode;
+		if (node->volumeSmoothTimeInPCMFrames > 0) node->volumeGainer.t = node->volumeGainer.config.smoothTimeInFrames;
+	}
+
+	ma_result startSound(Sound* sound)
+	{
+		if (ma_sound_is_playing(&sound->sound)) return ma_sound_start(&sound->sound);
+		settleVolume(sound);
+		ma_uint64 cursor = 0;
+		if (ma_sound_get_cursor_in_pcm_frames(&sound->sound, &cursor) == MA_SUCCESS && cursor > 0 && !ma_sound_at_end(&sound->sound)) joinSound(sound);
+		return ma_sound_start(&sound->sound);
+	}
+
+	ma_result stopSound(Sound* sound)
+	{
+		const bool playing = ma_sound_is_playing(&sound->sound) && !ma_sound_at_end(&sound->sound);
+		if (playing) joinSound(sound);
+		const ma_result result = ma_sound_stop(&sound->sound);
+		if (playing) joinSound(sound);
+		return result;
 	}
 
 	ma_node* soundTail(Sound* sound)
@@ -1821,6 +1937,15 @@ namespace
 	void destroySound(Sound* sound)
 	{
 		if (sound == NULL) return;
+		if (sound->hasMeter && smoothSounds.load(std::memory_order_relaxed) && deviceActive && ma_device_is_started(&device) && ma_engine_get_channels(&engine) == JOIN_CHANNELS && !ma_sound_at_end(&sound->sound))
+		{
+			const float level = ma_engine_get_volume(&engine) * groupLevel(sound->group);
+			for (ma_uint32 c = 0; c < JOIN_CHANNELS; c++)
+			{
+				float current = leftover[c].load(std::memory_order_relaxed);
+				while (!leftover[c].compare_exchange_weak(current, current + sound->meter.last[c] * level, std::memory_order_relaxed)) {}
+			}
+		}
 		ma_sound_uninit(&sound->sound);
 		if (sound->stretch != NULL)
 		{
@@ -1956,6 +2081,7 @@ namespace
 		outputFrames.store(frameCount, std::memory_order_relaxed);
 		outputWall.store(start, std::memory_order_release);
 		ma_engine_read_pcm_frames(&engine, pOutput, frameCount, NULL);
+		addLeftover((float*)pOutput, frameCount, ma_engine_get_channels(&engine), ma_engine_get_sample_rate(&engine));
 		const ma_uint32 rate = pDevice != NULL && pDevice->sampleRate > 0 ? pDevice->sampleRate : 48000;
 		const double budget = frameCount * 1000.0 / rate;
 		const double took = wallMilliseconds() - start;
@@ -2310,6 +2436,7 @@ namespace
 			config.pDevice = &device;
 			if (resourceManagerActive) config.pResourceManager = &resourceManager;
 			useBestResampler(&config.pitchResampling);
+			config.defaultVolumeSmoothTimeInPCMFrames = smoothSounds.load() ? 256 : 0;
 			if (ma_engine_init(&config, &engine) == MA_SUCCESS)
 			{
 				engineActive = true;
@@ -2332,6 +2459,7 @@ namespace
 			if (resourceManagerActive) config.pResourceManager = &resourceManager;
 			useBestResampler(&config.resourceManagerResampling);
 			useBestResampler(&config.pitchResampling);
+			config.defaultVolumeSmoothTimeInPCMFrames = smoothSounds.load() ? 256 : 0;
 			if (sampleRate > 0) config.sampleRate = (ma_uint32)sampleRate;
 			if (periodMilliseconds > 0) config.periodSizeInMilliseconds = (ma_uint32)periodMilliseconds;
 			engineActive = ma_engine_init(&config, &engine) == MA_SUCCESS;
@@ -2864,7 +2992,7 @@ namespace hxminiaudio
 			destroySound(sound);
 			return -1;
 		}
-		if (ma_sound_start(&sound->sound) != MA_SUCCESS)
+		if (startSound(sound) != MA_SUCCESS)
 		{
 			sounds[handle & INDEX_MASK] = NULL;
 			destroySound(sound);
@@ -3001,6 +3129,7 @@ namespace hxminiaudio
 		effectSetChorus(groupId, 0, 0, 0, 0, 0);
 		effectSetTremolo(groupId, 0, 0);
 		effectSetWidth(groupId, 1);
+		effectSetCenterCut(groupId, 0, 0, 0);
 		effectClearBands(groupId);
 		effectSetGate(groupId, 0, 0, 0, 0, 0);
 		effectSetDistortion(groupId, 0, 0, 0);
@@ -3232,6 +3361,28 @@ namespace hxminiaudio
 		if (effects == NULL) return;
 		lockEffects(effects);
 		effects->width = width < 0.0f ? 0.0f : (width > 3.0f ? 3.0f : width);
+		unlockEffects(effects);
+	}
+
+	void effectSetCenterCut(int groupId, float amount, double lowHz, double highHz)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return;
+		lockEffects(effects);
+		if (effects->centerCut <= 0.0f)
+		{
+			memset(&effects->centerLow, 0, sizeof(effects->centerLow));
+			memset(&effects->centerHigh, 0, sizeof(effects->centerHigh));
+		}
+		effects->centerCut = amount < 0.0f ? 0.0f : (amount > 1.0f ? 1.0f : amount);
+		if (effects->centerCut > 0.0f)
+		{
+			const double low = lowHz > 0.0 ? lowHz : 120.0;
+			const double high = highHz > low ? highHz : 9000.0;
+			biquadDesign(effects->centerLow, 3, low, 0.0, 0.7071, (double)effects->sampleRate);
+			biquadDesign(effects->centerHigh, 4, high, 0.0, 0.7071, (double)effects->sampleRate);
+		}
 		unlockEffects(effects);
 	}
 
@@ -3479,7 +3630,7 @@ namespace hxminiaudio
 		ma_sound_reset_stop_time_and_fade(&sound->sound);
 		ma_sound_set_start_time_in_pcm_frames(&sound->sound, 0);
 		if (!ma_sound_is_playing(&sound->sound)) resetStretch(sound);
-		return ma_sound_start(&sound->sound) == MA_SUCCESS;
+		return startSound(sound) == MA_SUCCESS;
 	}
 
 	bool soundPlayDelayed(int id, double delayMilliseconds)
@@ -3492,14 +3643,14 @@ namespace hxminiaudio
 		ma_sound_reset_stop_time_and_fade(&sound->sound);
 		ma_sound_set_start_time_in_pcm_frames(&sound->sound, ma_engine_get_time_in_pcm_frames(&engine) + delay);
 		if (!ma_sound_is_playing(&sound->sound)) resetStretch(sound);
-		return ma_sound_start(&sound->sound) == MA_SUCCESS;
+		return startSound(sound) == MA_SUCCESS;
 	}
 
 	bool soundStop(int id)
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		Sound* sound = findSound(id);
-		return sound != NULL && ma_sound_stop(&sound->sound) == MA_SUCCESS;
+		return sound != NULL && stopSound(sound) == MA_SUCCESS;
 	}
 
 	bool soundStopFade(int id, double milliseconds)
@@ -3507,7 +3658,7 @@ namespace hxminiaudio
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		Sound* sound = findSound(id);
 		if (sound == NULL) return false;
-		if (milliseconds <= 0) return ma_sound_stop(&sound->sound) == MA_SUCCESS;
+		if (milliseconds <= 0) return stopSound(sound) == MA_SUCCESS;
 		return ma_sound_stop_with_fade_in_milliseconds(&sound->sound, (ma_uint64)milliseconds) == MA_SUCCESS;
 	}
 
@@ -3613,7 +3764,10 @@ namespace hxminiaudio
 		ma_uint64 frame = (ma_uint64)(milliseconds < 0 ? 0 : milliseconds * soundRate(sound) / 1000.0);
 		ma_uint64 length = 0;
 		if (ma_sound_get_length_in_pcm_frames(&sound->sound, &length) == MA_SUCCESS && length > 0 && frame > length) frame = length;
+		const bool playing = ma_sound_is_playing(&sound->sound);
+		if (playing) joinSound(sound);
 		ma_sound_seek_to_pcm_frame(&sound->sound, frame);
+		if (playing) joinSound(sound);
 		resetStretch(sound);
 	}
 
@@ -4316,7 +4470,7 @@ namespace hxminiaudio
 		ma_sound_reset_stop_time_and_fade(&sound->sound);
 		ma_sound_set_start_time_in_pcm_frames(&sound->sound, frame);
 		if (!ma_sound_is_playing(&sound->sound)) resetStretch(sound);
-		return ma_sound_start(&sound->sound) == MA_SUCCESS;
+		return startSound(sound) == MA_SUCCESS;
 	}
 
 	void soundStopAt(int id, double engineMilliseconds, double fadeMilliseconds)
@@ -4748,7 +4902,7 @@ namespace hxminiaudio
 			ma_sound_reset_stop_time_and_fade(&sound->sound);
 			ma_sound_set_start_time_in_pcm_frames(&sound->sound, frame);
 			resetStretch(sound);
-			ma_sound_start(&sound->sound);
+			startSound(sound);
 		}
 		return (double)frame * 1000.0 / ma_engine_get_sample_rate(&engine);
 	}
@@ -4993,6 +5147,13 @@ namespace hxminiaudio
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		backendPreference = names != NULL ? names : "";
+	}
+
+	void engineSetSmooth(bool enabled)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		smoothSounds.store(enabled);
+		if (engineActive) engine.defaultVolumeSmoothTimeInPCMFrames = enabled ? 256 : 0;
 	}
 
 	void engineSetBestResampling(bool enabled)

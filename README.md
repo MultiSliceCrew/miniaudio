@@ -45,6 +45,8 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - `MiniAudioFormat` detection from file headers and `MiniAudioArchive` for sounds inside zip files.
 - Convolution reverb from impulse responses or a generated room, a ten band graphic equalizer and a lookahead limiter.
 - `MiniAudioMusic`: EBU R128 loudness and normalization, key (with Camelot codes), tempo with the first beat, and silence trimming.
+- No clicks when a sound stops, pauses, seeks or changes its volume. `MiniAudio.smooth` turns it off.
+- Voice cut (`effects.setCenterCut`) for songs without a separate instrumental.
 - Clean sample rate conversion (windowed sinc) for songs whose rate is not the one of the device, and for speed changes. `MiniAudio.bestResampling` turns it off.
 - `MiniAudioStability`: a bigger buffer when the sound crackles, without stopping what is playing, so every device gets the smallest delay it can handle.
 - `MiniAudioCodecs`: M4A, AAC, Opus, AMR, WMA and more through the decoder of the system (MediaCodec, AudioToolbox, Media Foundation), and AIFF everywhere.
@@ -237,6 +239,7 @@ music.effects.setLimiter(-1);
 vocals.effects.setChorus(1.2, 3, 15, 0.1, 0.4);
 pause.effects.underwater(0.8);
 music.effects.width = 1.4;
+music.effects.setCenterCut(0.8);
 var gainReductionDb:Float = music.effects.reduction;
 ```
 

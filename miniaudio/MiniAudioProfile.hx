@@ -6,13 +6,13 @@ class MiniAudioProfile
 
 	static var known:Null<Map<String, MiniAudioProfile>>;
 	static final OFF_WHEN_ZERO:Array<String> = [
-		'low', 'mid', 'high', 'drive', 'distortion', 'compress', 'chorusMix', 'phaserMix', 'tremoloDepth', 'panDepth', 'reverbWet', 'echoWet', 'roomWet'
+		'low', 'mid', 'high', 'drive', 'distortion', 'compress', 'chorusMix', 'phaserMix', 'tremoloDepth', 'panDepth', 'reverbWet', 'echoWet', 'roomWet', 'centerCut'
 	];
 	static final NUMBERS:Array<String> = [
 		'low', 'lowHz', 'mid', 'midHz', 'high', 'highHz', 'lowPass', 'highPass', 'width', 'drive', 'distortion', 'distortionMix', 'compress', 'chorusRate',
 		'chorusDepth', 'chorusDelay', 'chorusFeedback', 'chorusMix', 'phaserRate', 'phaserDepth', 'phaserFeedback', 'phaserMix', 'tremoloRate',
 		'tremoloDepth', 'panRate', 'panDepth', 'reverbRoom', 'reverbDamping', 'reverbWet', 'echoDelay', 'echoFeedback', 'echoWet', 'roomSeconds',
-		'roomDamping', 'roomWet', 'crushBits', 'crushRate', 'pitch'
+		'roomDamping', 'roomWet', 'crushBits', 'crushRate', 'pitch', 'centerCut', 'centerLow', 'centerHigh'
 	];
 
 	public var id:String;
@@ -54,6 +54,9 @@ class MiniAudioProfile
 	public var crushBits:Float = 0;
 	public var crushRate:Float = 1;
 	public var pitch:Float = 0;
+	public var centerCut:Float = 0;
+	public var centerLow:Float = 120;
+	public var centerHigh:Float = 9000;
 
 	public function new(id:String, ?values:Dynamic)
 	{
@@ -175,6 +178,7 @@ class MiniAudioProfile
 		if (distortion > 0) effects.setDistortion(TUBE, distortion, distortionMix);
 		if (crushBits >= 1 && crushBits < 16 || crushRate >= 2) effects.setBitcrush(crushBits >= 1 && crushBits < 16 ? Math.round(crushBits) : 16, Std.int(Math.max(1, Math.round(crushRate))));
 		if (pitch != 0) effects.pitchShift = pitch;
+		if (centerCut > 0) effects.setCenterCut(centerCut, centerLow, centerHigh);
 		if (chorusMix > 0) effects.setChorus(chorusRate, chorusDepth, chorusDelay, chorusFeedback, chorusMix);
 		if (tremoloDepth > 0) effects.setTremolo(tremoloRate, tremoloDepth);
 		if (phaserMix > 0) effects.setPhaser(phaserRate, phaserDepth, phaserFeedback, phaserMix);

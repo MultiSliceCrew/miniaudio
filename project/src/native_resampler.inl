@@ -4,6 +4,11 @@
  * Each output frame is the sum of 48 or more input frames, with 256 steps between two of them and the ones in the
  * middle interpolated. It looks ahead instead of delaying the sound, so frame 0 comes out as frame 0.
  */
+#if (defined(MA_X64) || defined(MA_X86)) && (defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)) && !defined(MA_NO_AVX2) && defined(MA_SUPPORT_SSE2)
+#include <immintrin.h>
+#define HXMA_WIDE_RESAMPLER
+#endif
+
 namespace
 {
 	const int RESAMPLER_TAPS = 24;
@@ -16,8 +21,7 @@ namespace
 
 	int resamplerHalf(double ratio)
 	{
-		// Four at a time
-		return ((int)std::ceil(RESAMPLER_TAPS * ratio) + 1) / 2 * 2;
+		return ((int)std::ceil(RESAMPLER_TAPS * ratio) + 3) / 4 * 4;
 	}
 
 	struct ResamplerTable
@@ -87,6 +91,50 @@ namespace
 			if (ratio <= RESAMPLER_RATIOS[i] + 0.001) return i;
 		return RESAMPLER_TABLES - 1;
 	}
+
+	#if defined(HXMA_WIDE_RESAMPLER)
+
+	bool detectWideResampler()
+	{
+		#if defined(__GNUC__) || defined(__clang__)
+		__builtin_cpu_init();
+		return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma");
+		#else
+		int info[4];
+		__cpuid(info, 0);
+		if (info[0] < 7) return false;
+		__cpuid(info, 1);
+		const int needed = (1 << 12) | (1 << 27) | (1 << 28);
+		if ((info[2] & needed) != needed || (_xgetbv(0) & 6) != 6) return false;
+		__cpuidex(info, 7, 0);
+		return (info[1] & (1 << 5)) != 0;
+		#endif
+	}
+
+	const bool wideResampler = detectWideResampler();
+
+	#if defined(__GNUC__) || defined(__clang__)
+	__attribute__((target("avx2,fma")))
+	#endif
+	void wideFrame(const float* a, const float* b, const float* in, int taps, float mix, float* out)
+	{
+		const __m256 mixes = _mm256_set1_ps(mix);
+		__m256 first = _mm256_setzero_ps();
+		__m256 second = _mm256_setzero_ps();
+		for (int i = 0; i < taps; i += 8)
+		{
+			const __m256 low = _mm256_loadu_ps(a + i);
+			__m256 kernel = _mm256_fmadd_ps(_mm256_sub_ps(_mm256_loadu_ps(b + i), low), mixes, low);
+			kernel = _mm256_castpd_ps(_mm256_permute4x64_pd(_mm256_castps_pd(kernel), _MM_SHUFFLE(3, 1, 2, 0)));
+			first = _mm256_fmadd_ps(_mm256_unpacklo_ps(kernel, kernel), _mm256_loadu_ps(in + i * 2), first);
+			second = _mm256_fmadd_ps(_mm256_unpackhi_ps(kernel, kernel), _mm256_loadu_ps(in + i * 2 + 8), second);
+		}
+		first = _mm256_add_ps(first, second);
+		__m128 sum = _mm_add_ps(_mm256_castps256_ps128(first), _mm256_extractf128_ps(first, 1));
+		sum = _mm_add_ps(sum, _mm_movehl_ps(sum, sum));
+		_mm_storel_pi((__m64*)out, sum);
+	}
+	#endif
 
 	struct SincResampler
 	{
@@ -190,6 +238,14 @@ namespace
 			const float* a = table->values.data() + (size_t)phase * taps;
 			const float* b = a + taps;
 			const float* in = history + (position - (table->half - 1)) * channels;
+
+			#if defined(HXMA_WIDE_RESAMPLER)
+			if (channels == 2 && wideResampler)
+			{
+				wideFrame(a, b, in, taps, mix, out);
+				return;
+			}
+			#endif
 
 			#if defined(MA_SUPPORT_SSE2)
 			if (channels <= 2)
@@ -353,9 +409,19 @@ namespace
 		return MA_SUCCESS;
 	}
 
-	ma_result sincSetRate(void*, ma_resampling_backend* backend, ma_uint32 rateIn, ma_uint32 rateOut)
+	ma_result sincSetRate(void* user, ma_resampling_backend* backend, ma_uint32 rateIn, ma_uint32 rateOut)
 	{
 		if (rateIn == 0 || rateOut == 0) return MA_INVALID_ARGS;
+		if (user != NULL)
+		{
+			const ma_engine_node* node = (const ma_engine_node*)user;
+			const double wanted = (double)node->sampleRate * node->oldPitch * node->oldDopplerPitch * 256.0;
+			if (wanted >= 1.0 && wanted < 4.0e9)
+			{
+				rateIn = (ma_uint32)(wanted + 0.5);
+				rateOut = ma_engine_get_sample_rate(node->pEngine) * 256;
+			}
+		}
 		((SincResampler*)backend)->setRate(rateIn, rateOut);
 		return MA_SUCCESS;
 	}
@@ -399,6 +465,12 @@ namespace
 		config->algorithm = ma_resample_algorithm_custom;
 		config->pBackendVTable = &SINC_RESAMPLER;
 		config->pBackendUserData = NULL;
+	}
+
+	void useExactRate(ma_sound* sound)
+	{
+		ma_resampler& resampler = sound->engineNode.resampler;
+		if (resampler.pBackendVTable == &SINC_RESAMPLER) resampler.pBackendUserData = &sound->engineNode;
 	}
 
 	// The tables a changing speed can need while it plays, so the audio thread never has to build one

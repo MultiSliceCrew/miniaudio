@@ -143,6 +143,7 @@ namespace hxminiaudio
 	bool effectSetChorus(int groupId, float rateHz, float depthMilliseconds, float delayMilliseconds, float feedback, float mix);
 	void effectSetTremolo(int groupId, float rateHz, float depth);
 	void effectSetWidth(int groupId, float width);
+	void effectSetCenterCut(int groupId, float amount, double lowHz, double highHz);
 	bool effectApplyBuffer(int groupId, float* data, int frames);
 	bool effectSetBand(int groupId, int index, int type, double frequency, float gainDb, float q);
 	void effectClearBands(int groupId);
@@ -185,6 +186,7 @@ namespace hxminiaudio
 	bool engineCompactMemory();
 	void engineSetBackends(const char* names);
 	void engineSetBestResampling(bool enabled);
+	void engineSetSmooth(bool enabled);
 	void engineSetExclusive(bool enabled);
 	bool engineExclusive();
 	void engineSetOutputOffset(double milliseconds);

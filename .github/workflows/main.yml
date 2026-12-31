@@ -49,6 +49,8 @@ jobs:
           ./resampler_test
           g++ -std=c++17 -O2 -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -Iproject/include project/tests/chain_test.cpp project/src/hxminiaudio.cpp -lpthread -ldl -lm -o chain_test
           ./chain_test
+          g++ -std=c++17 -O2 -DMA_ENABLE_ONLY_SPECIFIC_BACKENDS -DMA_ENABLE_NULL -Iproject/include project/tests/smooth_test.cpp project/src/hxminiaudio.cpp -lpthread -ldl -lm -o smooth_test
+          ./smooth_test
 
   Android:
     runs-on: ubuntu-latest

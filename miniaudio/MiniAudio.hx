@@ -47,6 +47,8 @@ class MiniAudio
 	 */
 	public static var exclusive(get, set):Bool;
 
+	public static var smooth(default, set):Bool = true;
+
 	/**
 	 * Converts sounds to the sample rate of the device, and changes their speed, with a windowed sinc instead of
 	 * linear interpolation. Songs at 44100 Hz sound cleaner on devices at 48000 Hz, which are most phones.
@@ -664,6 +666,14 @@ class MiniAudio
 		MiniAudioNative.engineSetExclusive(value);
 		#end
 		return value;
+	}
+
+	static function set_smooth(value:Bool):Bool
+	{
+		#if cpp
+		MiniAudioNative.engineSetSmooth(value);
+		#end
+		return smooth = value;
 	}
 
 	static function set_bestResampling(value:Bool):Bool

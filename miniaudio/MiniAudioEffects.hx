@@ -27,6 +27,7 @@ class MiniAudioEffects
 	public var tremoloRate(default, null):Float = 0;
 	public var tremoloDepth(default, null):Float = 0;
 	public var width(default, set):Float = 1;
+	public var centerCut(default, null):Float = 0;
 	public var reduction(get, never):Float;
 	public var bandCount(get, never):Int;
 	public var gateThreshold(default, null):Float = 0;
@@ -311,6 +312,19 @@ class MiniAudioEffects
 		setDistortion(SOFT, 0, 0);
 	}
 
+	public function setCenterCut(amount:Float = 1, lowHz:Float = 120, highHz:Float = 9000):Void
+	{
+		centerCut = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
+		#if cpp
+		MiniAudioNative.effectSetCenterCut(target, centerCut, lowHz, highHz);
+		#end
+	}
+
+	public inline function clearCenterCut():Void
+	{
+		setCenterCut(0);
+	}
+
 	/**
 	 * Moves the sound from left to right and back.
 	 */
@@ -410,6 +424,7 @@ class MiniAudioEffects
 		tremoloRate = 0;
 		tremoloDepth = 0;
 		@:bypassAccessor width = 1;
+		centerCut = 0;
 		for (i in 0...MAX_BANDS)
 			bands[i] = false;
 		gateThreshold = 0;

@@ -1,6 +1,16 @@
 Changelog
 =========
 
+1.18.0
+------
+
+- Sounds don't click when they stop, pause, seek, change their volume or are destroyed. The change takes about 3 ms, and starts from the beginning stay untouched. `MiniAudio.smooth` turns it off.
+- Fixed `time`, `restart` and every other seek playing up to 11 ms of the old position before the new one.
+- Fixed the speed after changing `pitch` or `speed`. miniaudio rounds it down to thousandths, so a sound at 44100 Hz on a device at 48000 Hz came back 0.08% slow, which is 100 ms every two minutes.
+- Converting the sample rate takes 40% less time on processors with AVX2.
+- `MiniAudioEffects.setCenterCut` takes away what is the same on both sides, which is where the voices of most songs are, and keeps the bass. Profiles have it as `centerCut`, `centerLow` and `centerHigh`.
+- Echoes and reverbs of a group ring until the end when its last sound is destroyed.
+
 1.17.0
 ------
 

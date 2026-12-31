@@ -77194,6 +77194,9 @@ static void ma_engine_node_process_pcm_frames__sound(ma_node* pNode, const float
     if (seekTarget != MA_SEEK_TARGET_NONE) {
         ma_data_source_seek_to_pcm_frame(pSound->pDataSource, seekTarget);
 
+        pSound->processingCacheFramesRemaining = 0;
+        ma_resampler_reset(&pSound->engineNode.resampler);
+
         /* Any time-dependant effects need to have their times updated. */
         ma_node_set_time(pSound, seekTarget);
 
