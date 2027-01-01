@@ -28,6 +28,10 @@ class MiniAudioEffects
 	public var tremoloDepth(default, null):Float = 0;
 	public var width(default, set):Float = 1;
 	public var centerCut(default, null):Float = 0;
+	public var virtualBass(default, null):Float = 0;
+	public var crossfeed(default, null):Float = 0;
+	public var orbit(default, null):Float = 0;
+	public var orbitAngle(get, never):Float;
 	public var reduction(get, never):Float;
 	public var bandCount(get, never):Int;
 	public var gateThreshold(default, null):Float = 0;
@@ -325,6 +329,69 @@ class MiniAudioEffects
 		setCenterCut(0);
 	}
 
+	public function setVirtualBass(amount:Float = 1, cutoffHz:Float = 150, cut:Bool = true):Void
+	{
+		virtualBass = amount < 0 ? 0 : (amount > 2 ? 2 : amount);
+		#if cpp
+		MiniAudioNative.effectSetVirtualBass(target, virtualBass, cutoffHz, cut);
+		#end
+	}
+
+	public inline function clearVirtualBass():Void
+	{
+		setVirtualBass(0);
+	}
+
+	public function setCrossfeed(amount:Float = 0.6, cutoffHz:Float = 700):Void
+	{
+		crossfeed = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
+		#if cpp
+		MiniAudioNative.effectSetCrossfeed(target, crossfeed, cutoffHz);
+		#end
+	}
+
+	public inline function clearCrossfeed():Void
+	{
+		setCrossfeed(0);
+	}
+
+	public function setOrbit(secondsPerTurn:Float = 8, amount:Float = 1):Void
+	{
+		orbit = secondsPerTurn == 0 || amount <= 0 ? 0 : (amount > 1 ? 1 : amount);
+		#if cpp
+		MiniAudioNative.effectSetOrbit(target, orbit, 0, secondsPerTurn == 0 ? 0 : 360 / secondsPerTurn);
+		#end
+	}
+
+	public function setDirection(degrees:Float, amount:Float = 1):Void
+	{
+		orbit = amount < 0 ? 0 : (amount > 1 ? 1 : amount);
+		#if cpp
+		MiniAudioNative.effectSetOrbit(target, orbit, degrees, 0);
+		#end
+	}
+
+	public inline function clearOrbit():Void
+	{
+		setOrbit(0, 0);
+	}
+
+	function get_orbitAngle():Float
+	{
+		#if cpp
+		final angle:Float = MiniAudioNative.effectOrbitAngle(target) % 360;
+		return angle < 0 ? angle + 360 : angle;
+		#else
+		return 0;
+		#end
+	}
+
+	public function adaptTo(route:MiniAudioSystem.MiniAudioRoute, amount:Float = 1):Void
+	{
+		setVirtualBass(route == SPEAKER || route == EARPIECE ? amount : 0, route == EARPIECE ? 260 : 170);
+		setCrossfeed(route == HEADPHONES || route == USB ? 0.6 * amount : 0);
+	}
+
 	/**
 	 * Moves the sound from left to right and back.
 	 */
@@ -425,6 +492,9 @@ class MiniAudioEffects
 		tremoloDepth = 0;
 		@:bypassAccessor width = 1;
 		centerCut = 0;
+		virtualBass = 0;
+		crossfeed = 0;
+		orbit = 0;
 		for (i in 0...MAX_BANDS)
 			bands[i] = false;
 		gateThreshold = 0;

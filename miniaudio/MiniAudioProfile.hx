@@ -6,13 +6,14 @@ class MiniAudioProfile
 
 	static var known:Null<Map<String, MiniAudioProfile>>;
 	static final OFF_WHEN_ZERO:Array<String> = [
-		'low', 'mid', 'high', 'drive', 'distortion', 'compress', 'chorusMix', 'phaserMix', 'tremoloDepth', 'panDepth', 'reverbWet', 'echoWet', 'roomWet', 'centerCut'
+		'low', 'mid', 'high', 'drive', 'distortion', 'compress', 'chorusMix', 'phaserMix', 'tremoloDepth', 'panDepth', 'reverbWet', 'echoWet', 'roomWet', 'centerCut', 'virtualBass', 'crossfeed', 'orbit'
 	];
 	static final NUMBERS:Array<String> = [
 		'low', 'lowHz', 'mid', 'midHz', 'high', 'highHz', 'lowPass', 'highPass', 'width', 'drive', 'distortion', 'distortionMix', 'compress', 'chorusRate',
 		'chorusDepth', 'chorusDelay', 'chorusFeedback', 'chorusMix', 'phaserRate', 'phaserDepth', 'phaserFeedback', 'phaserMix', 'tremoloRate',
 		'tremoloDepth', 'panRate', 'panDepth', 'reverbRoom', 'reverbDamping', 'reverbWet', 'echoDelay', 'echoFeedback', 'echoWet', 'roomSeconds',
-		'roomDamping', 'roomWet', 'crushBits', 'crushRate', 'pitch', 'centerCut', 'centerLow', 'centerHigh'
+		'roomDamping', 'roomWet', 'crushBits', 'crushRate', 'pitch', 'centerCut', 'centerLow', 'centerHigh', 'virtualBass',
+		'virtualBassHz', 'crossfeed', 'orbit', 'orbitSeconds'
 	];
 
 	public var id:String;
@@ -57,6 +58,11 @@ class MiniAudioProfile
 	public var centerCut:Float = 0;
 	public var centerLow:Float = 120;
 	public var centerHigh:Float = 9000;
+	public var virtualBass:Float = 0;
+	public var virtualBassHz:Float = 150;
+	public var crossfeed:Float = 0;
+	public var orbit:Float = 0;
+	public var orbitSeconds:Float = 8;
 
 	public function new(id:String, ?values:Dynamic)
 	{
@@ -187,6 +193,9 @@ class MiniAudioProfile
 		if (echoWet > 0) effects.setEcho(echoDelay, echoFeedback, echoWet);
 		if (width != 1) effects.width = width;
 		if (roomWet > 0) effects.setConvolutionRoom(roomSeconds, roomDamping, roomWet);
+		if (virtualBass > 0) effects.setVirtualBass(virtualBass, virtualBassHz);
+		if (orbit > 0) effects.setOrbit(orbitSeconds, orbit);
+		if (crossfeed > 0) effects.setCrossfeed(crossfeed);
 	}
 
 	public function copy(?id:String):MiniAudioProfile
@@ -264,6 +273,9 @@ class MiniAudioProfile
 		'factory' => {low: 3, high: 2.5, distortion: 0.22, distortionMix: 0.45, compress: 0.45, width: 1.15, reverbRoom: 0.4, reverbDamping: 0.3, reverbWet: 0.14, echoDelay: 70, echoFeedback: 0.2, echoWet: 0.1},
 		'radio' => {highPass: 300, lowPass: 4200, mid: 5, midHz: 1800, drive: 0.2, compress: 0.6, width: 0.4},
 		'underwater' => {low: 3, lowPass: 900, width: 1.2, chorusRate: 0.5, chorusDepth: 5, chorusDelay: 20, chorusMix: 0.35, reverbRoom: 0.7, reverbDamping: 0.6, reverbWet: 0.25},
-		'cave' => {low: 1, lowPass: 10000, width: 1.3, reverbRoom: 1, reverbDamping: 0.35, reverbWet: 0.5, echoDelay: 320, echoFeedback: 0.35, echoWet: 0.2}
+		'cave' => {low: 1, lowPass: 10000, width: 1.3, reverbRoom: 1, reverbDamping: 0.35, reverbWet: 0.5, echoDelay: 320, echoFeedback: 0.35, echoWet: 0.2},
+		'around' => {orbit: 1, orbitSeconds: 8, reverbRoom: 0.45, reverbDamping: 0.5, reverbWet: 0.1},
+		'speaker' => {virtualBass: 1, virtualBassHz: 170, high: 1, compress: 0.25},
+		'headphones' => {crossfeed: 0.6}
 	];
 }

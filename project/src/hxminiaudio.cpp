@@ -907,6 +907,12 @@ namespace
 		}
 	}
 
+}
+
+#include "native_output.inl"
+
+namespace
+{
 	struct EffectNode
 	{
 		ma_node_base base;
@@ -996,15 +1002,10 @@ namespace
 		Convolver* convolver;
 		Biquad graphic[GRAPHIC_BANDS];
 		bool graphicOn;
-		bool lookOn;
-		float* lookBuffer;
-		float* lookPeaks;
-		ma_uint32 lookFrames;
-		ma_uint32 lookCursor;
-		float lookCeiling;
-		float lookRelease;
-		float lookAttack;
-		float lookGain;
+		LookLimiter* look;
+		VirtualBass* virtualBass;
+		Crossfeed* crossfeed;
+		Orbit* orbit;
 		bool active;
 	};
 
@@ -1084,34 +1085,10 @@ namespace
 			ma_hishelf2_process_pcm_frames(&self->eqHigh, output, output, count);
 		}
 
-		if (self->graphicOn)
-		{
-			for (int band = 0; band < GRAPHIC_BANDS; band++)
-			{
-				Biquad& filter = self->graphic[band];
-				if (!filter.on) continue;
-				for (ma_uint32 frame = 0; frame < count; frame++)
-				{
-					float* sample = output + (size_t)frame * channels;
-					for (ma_uint32 c = 0; c < fxChannels; c++) sample[c] = biquadRun(filter, (int)c, sample[c]);
-				}
-			}
-		}
+		if (self->graphicOn) biquadCascade(self->graphic, GRAPHIC_BANDS, output, count, channels, fxChannels);
+		if (self->bandsOn) biquadCascade(self->bands, MAX_BANDS, output, count, channels, fxChannels);
 
-		if (self->bandsOn)
-		{
-			for (int band = 0; band < MAX_BANDS; band++)
-			{
-				Biquad& filter = self->bands[band];
-				if (!filter.on) continue;
-				for (ma_uint32 frame = 0; frame < count; frame++)
-				{
-					float* sample = output + (size_t)frame * channels;
-					for (ma_uint32 c = 0; c < fxChannels; c++)
-						sample[c] = biquadRun(filter, (int)c, sample[c]);
-				}
-			}
-		}
+		if (self->virtualBass != NULL) virtualBassRun(*self->virtualBass, output, count, channels);
 
 		if (self->compOn)
 		{
@@ -1125,11 +1102,11 @@ namespace
 					float value = fabsf(sample[c]);
 					if (value > peak) peak = value;
 				}
-				float inputDb = gainToDecibels(peak);
+				float inputDb = quickDecibels(peak);
 				float target = compressorCurve(inputDb, self->compThreshold, self->compRatio, self->compKnee) - inputDb;
 				float coefficient = target < self->compEnvelope ? self->compAttack : self->compRelease;
 				self->compEnvelope = coefficient * self->compEnvelope + (1.0f - coefficient) * target;
-				float gain = decibelsToGain(self->compEnvelope + self->compMakeup);
+				float gain = quickGain(self->compEnvelope + self->compMakeup);
 				for (ma_uint32 c = 0; c < channels; c++)
 					sample[c] *= gain;
 				if (self->compEnvelope < peakReduction) peakReduction = self->compEnvelope;
@@ -1335,43 +1312,16 @@ namespace
 
 		if (self->convolver != NULL) convolverRun(self->convolver, output, count, channels);
 
+		if (channels == 2 && self->orbit != NULL) orbitRun(*self->orbit, output, count, self->sampleRate);
+		if (channels == 2 && self->crossfeed != NULL) crossfeedRun(*self->crossfeed, output, count);
+
 		if (self->gain != 1.0f)
 			for (ma_uint32 i = 0; i < samples; i++)
 				output[i] *= self->gain;
 
-		if (self->lookOn && self->lookBuffer != NULL && channels <= (ma_uint32)FX_CHANNELS)
+		if (self->look != NULL)
 		{
-			float least = 1.0f;
-			ma_uint32 window = self->lookFrames;
-			for (ma_uint32 frame = 0; frame < count; frame++)
-			{
-				float* sample = output + (size_t)frame * channels;
-				float peak = 0.0f;
-				for (ma_uint32 c = 0; c < channels; c++)
-				{
-					float value = fabsf(sample[c]);
-					if (value > peak) peak = value;
-				}
-				ma_uint32 slot = self->lookCursor;
-				self->lookPeaks[slot] = peak;
-				float* delayed = self->lookBuffer + (size_t)slot * channels;
-				float loudest = 0.0f;
-				for (ma_uint32 i = 0; i < window; i++) if (self->lookPeaks[i] > loudest) loudest = self->lookPeaks[i];
-				float target = loudest > self->lookCeiling ? self->lookCeiling / loudest : 1.0f;
-				if (target < self->lookGain) self->lookGain = self->lookAttack * self->lookGain + (1.0f - self->lookAttack) * target;
-				else self->lookGain = self->lookRelease * self->lookGain + (1.0f - self->lookRelease) * target;
-				if (self->lookGain < least) least = self->lookGain;
-				for (ma_uint32 c = 0; c < channels; c++)
-				{
-					float out = delayed[c] * self->lookGain;
-					if (out > self->lookCeiling) out = self->lookCeiling;
-					else if (out < -self->lookCeiling) out = -self->lookCeiling;
-					delayed[c] = sample[c];
-					sample[c] = out;
-				}
-				self->lookCursor = (slot + 1) % window;
-			}
-			float limited = gainToDecibels(least);
+			float limited = gainToDecibels(runLookLimiter(self->look, output, count));
 			if (!self->compOn || limited < self->reduction.load(std::memory_order_relaxed)) self->reduction.store(limited, std::memory_order_relaxed);
 		}
 
@@ -1766,15 +1716,10 @@ namespace
 		effects->convolver = NULL;
 		memset(effects->graphic, 0, sizeof(effects->graphic));
 		effects->graphicOn = false;
-		effects->lookOn = false;
-		effects->lookBuffer = NULL;
-		effects->lookPeaks = NULL;
-		effects->lookFrames = 0;
-		effects->lookCursor = 0;
-		effects->lookCeiling = 1.0f;
-		effects->lookRelease = 0.0f;
-		effects->lookAttack = 0.0f;
-		effects->lookGain = 1.0f;
+		effects->look = NULL;
+		effects->virtualBass = NULL;
+		effects->crossfeed = NULL;
+		effects->orbit = NULL;
 		effects->panRate = 0.0f;
 		effects->panDepth = 0.0f;
 		effects->panPhase = 0.0;
@@ -1837,11 +1782,14 @@ namespace
 		effects->pitch = NULL;
 		delete effects->convolver;
 		effects->convolver = NULL;
-		if (effects->lookBuffer != NULL) free(effects->lookBuffer);
-		if (effects->lookPeaks != NULL) free(effects->lookPeaks);
-		effects->lookBuffer = NULL;
-		effects->lookPeaks = NULL;
-		effects->lookOn = false;
+		delete effects->look;
+		effects->look = NULL;
+		delete effects->virtualBass;
+		effects->virtualBass = NULL;
+		delete effects->crossfeed;
+		effects->crossfeed = NULL;
+		delete effects->orbit;
+		effects->orbit = NULL;
 		effects->lpfReady = false;
 		effects->hpfReady = false;
 		effects->active = false;
@@ -2086,7 +2034,9 @@ namespace
 		const double budget = frameCount * 1000.0 / rate;
 		const double took = wallMilliseconds() - start;
 		const double previous = callbackLastStart.exchange(start, std::memory_order_relaxed);
-		if (previous > 0 && start - previous > budget * 2.0 + 4.0) callbackLate.fetch_add(1, std::memory_order_relaxed);
+		const int glitches = deviceGlitches(pDevice);
+		if (glitches > 0) callbackLate.fetch_add(glitches, std::memory_order_relaxed);
+		else if (glitches < 0 && previous > 0 && start - previous > budget * 2.0 + 4.0) callbackLate.fetch_add(1, std::memory_order_relaxed);
 		if (budget <= 0) return;
 		hintAudioWork(budget, took);
 		const float load = (float)(took / budget);
@@ -3130,6 +3080,9 @@ namespace hxminiaudio
 		effectSetTremolo(groupId, 0, 0);
 		effectSetWidth(groupId, 1);
 		effectSetCenterCut(groupId, 0, 0, 0);
+		effectSetVirtualBass(groupId, 0, 0, false);
+		effectSetCrossfeed(groupId, 0, 0);
+		effectSetOrbit(groupId, 0, 0, 0);
 		effectClearBands(groupId);
 		effectSetGate(groupId, 0, 0, 0, 0, 0);
 		effectSetDistortion(groupId, 0, 0, 0);
@@ -5333,49 +5286,118 @@ namespace hxminiaudio
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		EffectNode* effects = findEffects(groupId);
 		if (effects == NULL) return false;
-		float* buffer = NULL;
-		float* peaks = NULL;
-		ma_uint32 frames = 0;
-		bool on = lookaheadMilliseconds > 0.0f && releaseMilliseconds > 0.0f;
-		if (on)
+		LookLimiter* limiter = NULL;
+		if (lookaheadMilliseconds > 0.0f && releaseMilliseconds > 0.0f)
 		{
-			float milliseconds = lookaheadMilliseconds > 50.0f ? 50.0f : lookaheadMilliseconds;
-			frames = (ma_uint32)(milliseconds * effects->sampleRate / 1000.0f);
+			const float milliseconds = lookaheadMilliseconds > 50.0f ? 50.0f : lookaheadMilliseconds;
+			ma_uint32 frames = (ma_uint32)(milliseconds * effects->sampleRate / 1000.0f);
 			if (frames < 1) frames = 1;
-			buffer = (float*)calloc((size_t)frames * effects->channels, sizeof(float));
-			peaks = (float*)calloc(frames, sizeof(float));
-			if (buffer == NULL || peaks == NULL)
-			{
-				free(buffer);
-				free(peaks);
-				return false;
-			}
+			limiter = createLookLimiter(frames, effects->channels, decibelsToGain(ceilingDb > 0.0f ? 0.0f : ceilingDb), timeCoefficient(releaseMilliseconds, effects->sampleRate));
 		}
 		lockEffects(effects);
-		float* oldBuffer = effects->lookBuffer;
-		float* oldPeaks = effects->lookPeaks;
-		effects->lookBuffer = buffer;
-		effects->lookPeaks = peaks;
-		effects->lookFrames = frames;
-		effects->lookCursor = 0;
-		effects->lookOn = on;
-		effects->lookCeiling = decibelsToGain(ceilingDb > 0.0f ? 0.0f : ceilingDb);
-		effects->lookRelease = timeCoefficient(releaseMilliseconds, effects->sampleRate);
-		effects->lookAttack = timeCoefficient(lookaheadMilliseconds / 3.0f, effects->sampleRate);
-		effects->lookGain = 1.0f;
-		if (!effects->compOn && !effects->limitOn && !on) effects->reduction.store(0.0f);
+		LookLimiter* old = effects->look;
+		effects->look = limiter;
+		if (!effects->compOn && !effects->limitOn && limiter == NULL) effects->reduction.store(0.0f);
 		unlockEffects(effects);
-		free(oldBuffer);
-		free(oldPeaks);
+		delete old;
 		return true;
+	}
+
+	bool effectSetVirtualBass(int groupId, float amount, double cutoffHz, bool cut)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return false;
+		VirtualBass* made = amount > 0.0f && effects->virtualBass == NULL ? new VirtualBass() : NULL;
+		VirtualBass* old = NULL;
+		lockEffects(effects);
+		if (made != NULL) effects->virtualBass = made;
+		if (amount > 0.0f)
+		{
+			const double cutoff = cutoffHz < 40.0 ? 40.0 : (cutoffHz > 400.0 ? 400.0 : cutoffHz);
+			effects->virtualBass->amount = amount > 2.0f ? 2.0f : amount;
+			effects->virtualBass->cut = cut;
+			virtualBassDesign(*effects->virtualBass, cutoff, effects->sampleRate);
+		}
+		else
+		{
+			old = effects->virtualBass;
+			effects->virtualBass = NULL;
+		}
+		unlockEffects(effects);
+		delete old;
+		return true;
+	}
+
+	bool effectSetCrossfeed(int groupId, float amount, double cutoffHz)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL || effects->channels != 2) return false;
+		Crossfeed* made = amount > 0.0f && effects->crossfeed == NULL ? new Crossfeed() : NULL;
+		Crossfeed* old = NULL;
+		lockEffects(effects);
+		if (made != NULL) effects->crossfeed = made;
+		if (amount > 0.0f)
+		{
+			const double cutoff = cutoffHz < 200.0 ? 200.0 : (cutoffHz > 4000.0 ? 4000.0 : cutoffHz);
+			effects->crossfeed->amount = amount > 1.0f ? 1.0f : amount;
+			effects->crossfeed->keep = (float)std::exp(-2.0 * MA_PI_D * cutoff / effects->sampleRate);
+			effects->crossfeed->delay = (float)std::fmin(HEAD_LINE - 4.0, 0.00025 * effects->sampleRate);
+		}
+		else
+		{
+			old = effects->crossfeed;
+			effects->crossfeed = NULL;
+		}
+		unlockEffects(effects);
+		delete old;
+		return true;
+	}
+
+	bool effectSetOrbit(int groupId, float amount, double degrees, double degreesPerSecond)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL || effects->channels != 2) return false;
+		Orbit* made = amount > 0.0f && effects->orbit == NULL ? new Orbit() : NULL;
+		Orbit* old = NULL;
+		lockEffects(effects);
+		const bool fresh = made != NULL;
+		if (fresh) effects->orbit = made;
+		if (amount > 0.0f)
+		{
+			effects->orbit->amount = amount > 1.0f ? 1.0f : amount;
+			if (fresh || degreesPerSecond == 0.0) effects->orbit->angle = degrees * MA_PI_D / 180.0;
+			effects->orbit->turn = degreesPerSecond * MA_PI_D / 180.0;
+		}
+		else
+		{
+			old = effects->orbit;
+			effects->orbit = NULL;
+		}
+		unlockEffects(effects);
+		delete old;
+		return true;
+	}
+
+	double effectOrbitAngle(int groupId)
+	{
+		std::lock_guard<std::recursive_mutex> guard(lock);
+		EffectNode* effects = findEffects(groupId);
+		if (effects == NULL) return 0.0;
+		lockEffects(effects);
+		const double angle = effects->orbit != NULL ? effects->orbit->angle * 180.0 / MA_PI_D : 0.0;
+		unlockEffects(effects);
+		return angle;
 	}
 
 	double effectLookaheadLatency(int groupId)
 	{
 		std::lock_guard<std::recursive_mutex> guard(lock);
 		EffectNode* effects = findEffects(groupId);
-		if (effects == NULL || !effects->lookOn || effects->sampleRate == 0) return 0;
-		return effects->lookFrames * 1000.0 / effects->sampleRate;
+		if (effects == NULL || effects->look == NULL || effects->sampleRate == 0) return 0;
+		return effects->look->frames * 1000.0 / effects->sampleRate;
 	}
 
 	bool installConvolver(EffectNode* effects, Convolver* convolver)

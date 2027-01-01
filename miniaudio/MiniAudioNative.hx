@@ -187,6 +187,10 @@ extern class MiniAudioNative
 	@:native('::hxminiaudio::graphicFrequency') static function graphicFrequency(index:Int):Float;
 	@:native('::hxminiaudio::effectSetLookaheadLimiter') static function effectSetLookaheadLimiter(group:Int, ceilingDb:cpp.Float32, lookahead:cpp.Float32, release:cpp.Float32):Bool;
 	@:native('::hxminiaudio::effectLookaheadLatency') static function effectLookaheadLatency(group:Int):Float;
+	@:native('::hxminiaudio::effectSetVirtualBass') static function effectSetVirtualBass(group:Int, amount:cpp.Float32, cutoff:Float, cut:Bool):Bool;
+	@:native('::hxminiaudio::effectSetCrossfeed') static function effectSetCrossfeed(group:Int, amount:cpp.Float32, cutoff:Float):Bool;
+	@:native('::hxminiaudio::effectSetOrbit') static function effectSetOrbit(group:Int, amount:cpp.Float32, degrees:Float, degreesPerSecond:Float):Bool;
+	@:native('::hxminiaudio::effectOrbitAngle') static function effectOrbitAngle(group:Int):Float;
 	@:native('::hxminiaudio::effectSetConvolution') static function effectSetConvolution(group:Int, data:cpp.RawConstPointer<cpp.UInt8>, size:Int, wet:cpp.Float32, dry:cpp.Float32, maxSeconds:Float):Bool;
 	@:native('::hxminiaudio::effectSetConvolutionRoom') static function effectSetConvolutionRoom(group:Int, seconds:Float, damping:cpp.Float32, wet:cpp.Float32, dry:cpp.Float32, seed:Int):Bool;
 	@:native('::hxminiaudio::effectSetConvolutionMix') static function effectSetConvolutionMix(group:Int, wet:cpp.Float32, dry:cpp.Float32):Bool;

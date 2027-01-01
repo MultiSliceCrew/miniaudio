@@ -7,6 +7,41 @@
 
 namespace
 {
+#if defined(__ANDROID__) && defined(MA_HAS_AAUDIO)
+	typedef int32_t (*GlitchCounter)(void*);
+
+	GlitchCounter glitchCounter()
+	{
+		static void* library = dlopen("libaaudio.so", RTLD_NOW | RTLD_LOCAL);
+		static GlitchCounter counter = library != NULL ? (GlitchCounter)dlsym(library, "AAudioStream_getXRunCount") : NULL;
+		return counter;
+	}
+
+	int deviceGlitches(ma_device* device)
+	{
+		static void* stream = NULL;
+		static int counted = 0;
+		const GlitchCounter counter = glitchCounter();
+		if (counter == NULL || device == NULL || device->pContext == NULL || device->pContext->backend != ma_backend_aaudio || device->aaudio.pStreamPlayback == NULL) return -1;
+		const int total = (int)counter(device->aaudio.pStreamPlayback);
+		if (total < 0) return -1;
+		if (stream != (void*)device->aaudio.pStreamPlayback || total < counted)
+		{
+			stream = (void*)device->aaudio.pStreamPlayback;
+			counted = 0;
+		}
+		const int fresh = total - counted;
+		counted = total;
+		return fresh;
+	}
+#else
+	int deviceGlitches(ma_device* device)
+	{
+		(void)device;
+		return -1;
+	}
+#endif
+
 #if defined(HXMINIAUDIO_HINTS)
 	struct AudioHints
 	{

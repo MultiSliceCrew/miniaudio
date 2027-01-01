@@ -209,6 +209,10 @@ namespace hxminiaudio
 	double graphicFrequency(int index);
 	bool effectSetLookaheadLimiter(int groupId, float ceilingDb, float lookaheadMilliseconds, float releaseMilliseconds);
 	double effectLookaheadLatency(int groupId);
+	bool effectSetVirtualBass(int groupId, float amount, double cutoffHz, bool cut);
+	bool effectSetCrossfeed(int groupId, float amount, double cutoffHz);
+	bool effectSetOrbit(int groupId, float amount, double degrees, double degreesPerSecond);
+	double effectOrbitAngle(int groupId);
 	bool effectSetConvolution(int groupId, const unsigned char* data, int size, float wet, float dry, double maxSeconds);
 	bool effectSetConvolutionRoom(int groupId, double seconds, float damping, float wet, float dry, int seed);
 	bool effectSetConvolutionMix(int groupId, float wet, float dry);

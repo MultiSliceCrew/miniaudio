@@ -47,11 +47,15 @@ Haxe/C++ bindings for [miniaudio](https://miniaud.io) focused on low latency pla
 - `MiniAudioMusic`: EBU R128 loudness and normalization, key (with Camelot codes), tempo with the first beat, and silence trimming.
 - No clicks when a sound stops, pauses, seeks or changes its volume. `MiniAudio.smooth` turns it off.
 - Voice cut (`effects.setCenterCut`) for songs without a separate instrumental.
+- Bass for small speakers (`effects.setVirtualBass`): notes over the bass that make it heard on a phone, and the part that the speaker can't play goes away.
+- Headphones (`effects.setCrossfeed`): both ears hear the bass of what is only on one side, as with speakers in a room. What is in the middle keeps its tone.
+- Sound around the head (`effects.setOrbit` and `effects.setDirection`) for headphones, with the delay and the shadow of the head for each ear.
+- `effects.adaptTo(route)` picks the bass or the headphones for a `MiniAudioRoute`.
 - Clean sample rate conversion (windowed sinc) for songs whose rate is not the one of the device, and for speed changes. `MiniAudio.bestResampling` turns it off.
 - `MiniAudioStability`: a bigger buffer when the sound crackles, without stopping what is playing, so every device gets the smallest delay it can handle.
 - `MiniAudioCodecs`: M4A, AAC, Opus, AMR, WMA and more through the decoder of the system (MediaCodec, AudioToolbox, Media Foundation), and AIFF everywhere.
 - `MiniAudioChain`: the effects of the library on sound that another engine plays, with the volume kept and a mix that moves without clicks.
-- `MiniAudioProfile`: 20 named sounds (hall, club, street, vinyl, pixel, haunted, radio and more), read from JSON, blended, picked for a song with `match` and adjusted to it with `tailor`, using what `MiniAudioTone` measures.
+- `MiniAudioProfile`: 23 named sounds (hall, club, street, vinyl, pixel, haunted, radio, around and more), read from JSON, blended, picked for a song with `match` and adjusted to it with `tailor`, using what `MiniAudioTone` measures.
 - `MiniAudioSystem`: output route, system latency, volume, silent mode, interruptions and route latency compensation on phones.
 
 ## Platforms

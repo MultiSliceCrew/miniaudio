@@ -1,6 +1,17 @@
 Changelog
 =========
 
+1.19.0
+------
+
+- `MiniAudioEffects.setVirtualBass` for phones and other small speakers: it adds the harmonics of the bass, which make a 55 Hz note heard on a speaker that starts at 150 Hz, and takes away the part that only makes the speaker distort. It follows the volume of the song and leaves voices as they are.
+- `MiniAudioEffects.setCrossfeed` for headphones: the bass of one side reaches the other ear 0.25 ms later. What is in the middle doesn't change at all.
+- `MiniAudioEffects.setOrbit` turns the sound around the head, and `setDirection` puts it in one place. The far ear hears it up to 0.6 ms later and with less treble, and the volume stays within 1 dB while it turns.
+- `MiniAudioEffects.adaptTo` picks the bass or the headphones for a route of `MiniAudioSystem`. Profiles have `virtualBass`, `virtualBassHz`, `crossfeed`, `orbit` and `orbitSeconds`, and there are three new ones: `around`, `speaker` and `headphones`.
+- The lookahead limiter takes 27 times less time, and doesn't clip: its gain is already where it has to be when a peak arrives, so it doesn't distort the bass.
+- The graphic equalizer takes about a third of the time, and the compressor 30% less.
+- On Android, `MiniAudioStability` and `MiniAudioDebug` count the glitches that AAudio reports, instead of guessing them from the time of each block.
+
 1.18.0
 ------
 
